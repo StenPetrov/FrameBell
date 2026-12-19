@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!docs/
+!docs/**
+!media.py
+!server.py
