@@ -23,10 +23,12 @@
 <div id="wave" aria-hidden="true"></div>
 <div><div class="qr" id="timeQR"></div><small>Time</small><strong id="time"></strong></div>
 </div>
-<div class="bits"><small>Subsecond</small><div class="key"><i></i>0<i></i>1</div></div>
-<div id="dots" aria-label="Eight binary digits"></div>
+<div id="dots" aria-label="Binary fraction of a second, yellow is one and blue is zero"></div>
 </section>
+<div class="controls">
+<input id="label" type="text" aria-label="Optional audio label, up to ten letters, digits, spaces, hyphens or slashes" placeholder="Label (optional)" maxlength="10" autocapitalize="characters" autocomplete="off" spellcheck="false" title="Up to 10 characters · A–Z, 0–9, space, hyphen or slash">
 <button class="primary" id="clap"><svg><use href="#clapper"/></svg>Clap</button>
+</div>
 <p class="hint">Press <kbd>Space</kbd> to clap</p>
 </main>
 <main id="trim" hidden>
@@ -41,7 +43,7 @@
 </section></main>
 <dialog id="guide"><button class="close" aria-label="Close">×</button><h1>How to sync clips</h1>
 <p>1. Start recording on every device. Keep both codes and all eight dots in view for silent video. Use landscape orientation and a comfortable speaker volume.</p>
-<p>2. Press Clap. After half a second, the slate freezes the local date and time and plays a three-second signal. The dots count fractions of each elapsed second, with the highest bit on the left.</p>
+<p>2. Optionally enter a label like A/TAKE-03. Use up to 10 letters, digits, spaces, hyphens or slashes. Press Clap. After half a second, the slate freezes the local date and time and plays a three-second signal carrying the timestamp and label. The dots count fractions of each elapsed second, with the highest bit on the left.</p>
 <p>3. Record your take. Open Trim clips to cut to the first click or remove the entire signal. Audio gives the most precise cut.</p></dialog>
 <dialog id="login"><button class="close" aria-label="Close">×</button><h1>FrameBell Pro</h1><p>Trim batches and embed timestamps. Register or sign in, then subscribe through Stripe.</p>
 <form id="auth"><input type="email" autocomplete="email" required placeholder="Email" aria-label="Email"><input type="password" minlength="12" required placeholder="Password (12+ characters)" aria-label="Password"><button>Sign in</button><button value="register">Register</button></form>

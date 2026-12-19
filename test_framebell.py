@@ -16,9 +16,10 @@ import media
 import server
 
 
-def generate():
+def generate(label=''):
     return np.frombuffer(subprocess.check_output([
-        'node', '-e', "process.stdout.write(Buffer.from(require('./docs/signal.js')(1735689600).buffer))"
+        'node', '-e', "process.stdout.write(Buffer.from(require('./docs/signal.js')(1735689600,process.argv[1]).buffer))",
+        '--', label
     ]), '<f4')
 
 
@@ -33,13 +34,33 @@ class Tests(unittest.TestCase):
         cls.wav = cls.root/'test.wav'
         with wave.open(str(cls.wav), 'wb') as f:
             f.setparams((1, 2, 48000, 0, 'NONE', 'NONE'))
-            noisy = np.pad(cls.audio, (24000, 48000))+np.random.default_rng(2).normal(0,.014,216000)
-            f.writeframes((noisy*32000).astype('<i2').tobytes())
+            noisy = np.pad(generate('A-12 /Z009'), (24000, 48000))+np.random.default_rng(2).normal(0,.014,216000)
+            f.writeframes(np.clip(noisy*32000, -32768, 32767).astype('<i2').tobytes())
         cls.file = ('clips', ('input.wav', cls.wav.read_bytes(), 'audio/wav'))
 
     @classmethod
     def tearDownClass(cls):
         cls.temp.cleanup()
+
+    def test_click_levels(self):
+        for offset in (0, 134400, 143520):
+            click = self.audio[offset:offset+480]
+            self.assertEqual(abs(click).max(), 1)
+            self.assertGreater(np.sqrt(np.mean(click**2)), .65)
+            np.testing.assert_array_equal(click, self.audio[:480])
+        self.assertAlmostEqual(float(abs(self.audio[9600:124800]).max()), .24)
+
+    def test_labels(self):
+        self.assertIsNone(media.decode_label(self.audio[::3]))
+        for label in ('A', '  A /-  ', '0123456789', 'Z-99/TAKE1', '----------'):
+            samples = generate(label)
+            self.assertEqual(len(samples), len(self.audio))
+            np.testing.assert_array_equal(samples[:9600], self.audio[:9600])
+            np.testing.assert_array_equal(samples[124800:], self.audio[124800:])
+            signal = samples[::3].copy()
+            signal[3200:16000] = 0
+            self.assertEqual(media.decode_label(signal), label)
+            self.assertEqual(str(media.decode(signal)), '2025-01-01 00:00:00')
 
     def test_signal(self):
         self.assertEqual(len(self.audio), 144000)
@@ -58,6 +79,7 @@ class Tests(unittest.TestCase):
             meta = json.loads(z.read('metadata.json'))[0]
             self.assertEqual(meta['cut'], 3.5)
             self.assertEqual(meta['date'], '2025-01-01')
+            self.assertEqual(meta['label'], 'A-12 /Z009')
             self.assertTrue(z.read(meta['output']).startswith(b'fLaC'))
         self.assertEqual(self.client.post('/api/trim', files=[self.file]*2).status_code, 403)
         self.assertEqual(self.client.post('/api/trim', files=[self.file],data={'embed':'true'}).status_code,403)
@@ -89,6 +111,7 @@ class Tests(unittest.TestCase):
                   '-i',str(self.wav),'-c:a','aac','-b:a','64k','-f','mp4',str(path))
         out, meta = media.process(path,'start',True)
         self.assertAlmostEqual(meta['cut'],.5,places=3)
+        self.assertEqual(meta['label'], 'A-12 /Z009')
         info = json.loads(media.run('ffprobe','-v','error','-show_format','-of','json',str(out)))['format']
         self.assertAlmostEqual(float(info['duration']),4,delta=.04)
         self.assertEqual(json.loads(info['tags']['comment']),meta)

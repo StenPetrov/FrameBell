@@ -1,4 +1,11 @@
 const $ = id => document.getElementById(id);
+$("label").oninput = e => {
+  const input = e.target;
+  const clean = value => value.replace(/[^0-9a-zA-Z /-]/g,"").toUpperCase().slice(0,10);
+  const cursor = clean(input.value.slice(0,input.selectionStart)).length;
+  input.value = clean(input.value);
+  input.setSelectionRange(cursor,cursor);
+};
 let ctx, busy = false, shown;
 const dots = Array.from({length:8},()=> $("dots").appendChild(document.createElement("i")));
 [8,18,32,15,48,78,38,100,55,27,68,40,18,32,12,7].forEach((h,i)=>{
@@ -14,7 +21,8 @@ function display(d) {
   for(const [id,value] of [["date",iso.slice(0,10)],["time",iso.slice(11,19)]]) {
     if ($(id).textContent===value) continue;
     $(id).textContent = value;
-    const code = qrcode(0,"M");
+    // Both strings fit version 1 even at the highest correction level.
+    const code = qrcode(1,"H");
     code.addData(value,"Alphanumeric");
     code.make();
     $(id+"QR").innerHTML = code.createSvgTag({cellSize:4,margin:16,scalable:true});
@@ -34,6 +42,7 @@ setInterval(idle,150);
 function reset(status) {
   busy = false;
   $("clap").disabled = false;
+  $("label").readOnly = false;
   $("slate").classList.remove("busy","playing");
   $("status").textContent = status;
   idle();
@@ -42,6 +51,7 @@ async function clap() {
   if (busy || $("slate").hidden || document.querySelector("dialog[open]")) return;
   busy = true;
   $("clap").disabled = true;
+  $("label").readOnly = true;
   $("slate").classList.add("busy");
   $("status").textContent = "Get ready";
   try {
@@ -49,7 +59,7 @@ async function clap() {
     await ctx.resume();
     const when = ctx.currentTime + .5;
     const date = new Date(Date.now()+500);
-    const signal = frameBell(Math.floor((date.getTime()-date.getTimezoneOffset()*60000)/1000));
+    const signal = frameBell(Math.floor((date.getTime()-date.getTimezoneOffset()*60000)/1000), $("label").value);
     const source = ctx.createBufferSource();
     source.buffer = ctx.createBuffer(1,signal.length,48000);
     source.buffer.copyToChannel(signal,0);

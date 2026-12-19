@@ -15,28 +15,53 @@ cv2.setNumThreads(1)
 
 def click():
     t = np.arange(160) / RATE
-    return (.94 * np.sin(np.pi*t/.01)**2 *
+    fade = np.clip(np.minimum(t, 479/48000-t)/.0005, 0, 1)
+    return (fade *
             np.sin(2*np.pi*(800*t + 300000*t*t))).astype('float32')
 
 
-def decode(samples):
-    # Ignore symbol edges. Combine three hard decisions and use energy for ties.
-    blocks = samples[3200:41600].reshape(3, 20, 640)[:, :, 80:-80]
-    power = abs(np.fft.rfft(blocks))[:, :, [30, 48, 66, 84]]
+def decode_packet(power, bits_per_symbol):
+    # Combine three hard decisions and use energy for ties.
     votes = power.argmax(axis=2)
-    counts = np.eye(4)[votes].sum(axis=0)
+    counts = np.eye(1 << bits_per_symbol)[votes].sum(axis=0)
     if (counts.max(axis=1) < 2).sum() > 2:
         return None
     symbols = (counts + power.sum(axis=0)/(power.sum(axis=(0, 2))[:, None]+1e-9)).argmax(axis=1)
-    data = symbols.reshape(5, 4) @ [64, 16, 4, 1]
+    bits = (symbols[:, None] >> np.arange(bits_per_symbol-1, -1, -1)) & 1
+    data = np.packbits(bits).tobytes()
     crc = 0
-    for byte in data.tolist():
+    for byte in data:
         crc ^= byte
         for _ in range(8):
             crc = ((crc << 1) ^ (7 if crc & 128 else 0)) & 255
-    if crc or not data[:4].any():
+    return None if crc else data[:-1]
+
+
+def decode(samples):
+    blocks = samples[3200:41600].reshape(3, 20, 640)[:, :, 80:-80]
+    power = abs(np.fft.rfft(blocks))[:, :, [30, 48, 66, 84]]
+    data = decode_packet(power, 2)
+    if not data or not any(data):
         return None
-    return EPOCH + timedelta(seconds=int.from_bytes(bytes(data.tolist()[:4]), 'big'))
+    return EPOCH + timedelta(seconds=int.from_bytes(data, 'big'))
+
+
+def decode_label(samples):
+    alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ -/'
+    # Each 800 ms repetition has 24 symbols of 32 ms and 32 ms of silence.
+    repeats = samples[3200:41600].reshape(3, 12800)
+    blocks = repeats[:, :12288].reshape(3, 24, 512)[:, :, 56:-56]
+    power = abs(np.fft.rfft(blocks))[:, :, [30, 35, 45, 50, 60, 65, 75, 80]]
+    data = decode_packet(power, 3)
+    if not data or data[0] >> 4 != 10:
+        return None
+    packed = int.from_bytes(data, 'big')
+    codes = [(packed >> shift) & 63 for shift in range(54, -1, -6)]
+    while codes and codes[-1] == 0:
+        codes.pop()
+    if not codes or not all(1 <= code <= len(alphabet) for code in codes):
+        return None
+    return ''.join(alphabet[code-1] for code in codes)
 
 
 def detect_audio(samples):
@@ -143,6 +168,7 @@ def process(path: Path, edge: str, embed: bool):
     if not match:
         raise ValueError('No complete FrameBell found in the first 60 seconds.')
     start, stamp, method = match
+    label = decode_label(np.frombuffer(raw, '<f4')[round(start*RATE):]) if method == 'audio' else None
     origin = float(probe['format'].get('start_time', 0))
     start += float(streams[method].get('start_time', origin))-origin
     start = max(0, start)
@@ -151,6 +177,8 @@ def process(path: Path, edge: str, embed: bool):
         raise ValueError('No media remains after the cut.')
     metadata = dict(version=1, date=stamp.date().isoformat(), time=stamp.time().isoformat(),
                     method=method, start=round(start, 6), duration=3, cut=round(cut, 6), edge=edge)
+    if label is not None:
+        metadata['label'] = label
     output = path.with_suffix('.mp4' if video else '.flac')
     options = ['-map_metadata', '-1', '-map_chapters', '-1']
     if video:

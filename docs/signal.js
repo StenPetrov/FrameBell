@@ -1,30 +1,63 @@
 // FB1 uses unsigned seconds on a wall-clock calendar (no UTC offset).
-function frameBell(seconds) {
-  const rate = 48000, samples = new Float32Array(3 * rate);
-  const tau = 2 * Math.PI;
-  for (const offset of [0, 134400, 143520]) {
-    for (let i = 0; i < 480; i++) {
-      const t = i / rate;
-      samples[offset+i] = .94 * Math.sin(Math.PI*i/480)**2 *
-        Math.sin(tau*(800*t + 300000*t*t));
-    }
-  }
-  const bytes = [seconds>>>24, seconds>>>16&255, seconds>>>8&255, seconds&255];
+function withChecksum(bytes) {
   let crc = 0;
   for (const b of bytes) {
     crc ^= b;
     for (let k=0;k<8;k++) crc = ((crc<<1) ^ (crc&128 ? 7 : 0)) & 255;
   }
-  bytes.push(crc);
+  return [...bytes, crc];
+}
+
+function frameBell(seconds, label = "") {
+  const rate = 48000, samples = new Float32Array(3 * rate);
+  const tau = 2 * Math.PI;
+  // Short edge fades keep most of each 10 ms sweep at full amplitude.
+  const click = new Float32Array(480);
+  let peak = 0;
+  for (let i = 0; i < click.length; i++) {
+    const t = i / rate;
+    const fade = Math.min(i, click.length-1-i, 24)/24;
+    click[i] = fade * Math.sin(tau*(800*t + 300000*t*t));
+    peak = Math.max(peak, Math.abs(click[i]));
+  }
+  for (let i = 0; i < click.length; i++) click[i] /= peak;
+  for (const offset of [0, 134400, 143520]) samples.set(click, offset);
+  function tone(index, length, hz, level) {
+    for (let i=0;i<length;i++) {
+      const fade = Math.min(i,length-1-i,144)/144;
+      samples[index+i] += level * fade * Math.sin(tau*hz*i/rate);
+    }
+  }
+  const bytes = withChecksum([seconds>>>24, seconds>>>16&255, seconds>>>8&255, seconds&255]);
   let index = 9600;
   for (let repeat=0;repeat<3;repeat++) {
     for (const b of bytes) {
       for (let shift=6;shift>=0;shift-=2) {
         const hz = 1000 + 600*((b>>shift)&3);
-        for (let i=0;i<1920;i++) {
-          const fade = Math.min(i,1919-i,144)/144;
-          samples[index++] = .24 * fade * Math.sin(tau*hz*i/rate);
-        }
+        tone(index,1920,hz,.24);
+        index += 1920;
+      }
+    }
+  }
+  if (label) {
+    const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ -/";
+    if (label.length > 10) throw new RangeError("Label exceeds ten characters");
+    // Four marker bits and ten six-bit slots. Zero pads unused slots.
+    let bits = "1010";
+    for (const ch of label) {
+      const code = alphabet.indexOf(ch)+1;
+      if (!code) throw new RangeError("Invalid label character");
+      bits += code.toString(2).padStart(6,"0");
+    }
+    const data = bits.padEnd(64,"0").match(/.{8}/g).map(b=>parseInt(b,2));
+    const packet = withChecksum(data).map(b=>b.toString(2).padStart(8,"0")).join("");
+    // Use frequencies between timestamp tones so both channels play together.
+    const frequencies = [1200,1400,1800,2000,2400,2600,3000,3200];
+    for (let repeat=0;repeat<3;repeat++) {
+      let pos = 9600 + repeat*38400;
+      for (const symbol of packet.match(/.../g)) {
+        tone(pos,1536,frequencies[parseInt(symbol,2)],.20);
+        pos += 1536;
       }
     }
   }
