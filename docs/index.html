@@ -2,8 +2,12 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>FrameBell · Sync slate</title>
-<link rel="stylesheet" href="style.css">
-<script defer src="vendor/qrcode.js"></script><script defer src="signal.js"></script><script defer src="app.js"></script><script defer src="trim.js"></script>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="FrameBell">
+<meta name="theme-color" content="#0d0f12">
+<link rel="stylesheet" href="style.css?v=2">
+<script defer src="vendor/qrcode.js"></script><script defer src="signal.js?v=2"></script><script defer src="app.js?v=2"></script><script defer src="trim.js?v=2"></script>
 </head><body>
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg"><defs>
 <symbol id="clapper" viewBox="0 0 24 24"><path d="M3 10h18v9q0 2-2 2H5q-2 0-2-2zM3 10 2 6l18-4 1 4zM6 5l3 3m3-4 3 3M8 10l-2 4m8-4-2 4m8-4-2 4M3 14h18"/></symbol>
@@ -13,7 +17,7 @@
 <a class="brand" href="#slate"><svg viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M4 24q-2-1 0-3c5-4 0-15 10-16a2 2 0 014 0c10 1 5 12 10 16q2 2 0 3zm8 2h8a4 4 0 01-8 0"/><path d="M2 12q0-5 4-8m24 8q0-5-4-8"/></svg>FrameBell</a>
 <nav><a href="#slate"><svg><use href="#clapper"/></svg>Slate</a><a href="#trim"><svg><use href="#cut"/></svg>Trim clips</a></nav>
 <div class="tools"><button id="help" aria-label="How it works"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 115 0c0 2-2.5 2-2.5 4m0 3h.01"/></svg></button>
-<button id="expand" aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button></div>
+<button id="expand" aria-label="Enter fullscreen" title="Enter fullscreen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button></div>
 </header>
 <main id="slate">
 <section class="board">
@@ -29,7 +33,10 @@
 </section>
 <div class="controls">
 <input id="label" type="text" aria-label="Optional audio label, up to ten letters, digits, spaces, hyphens or slashes" placeholder="Label (optional)" maxlength="10" autocapitalize="characters" autocomplete="off" spellcheck="false" title="Up to 10 characters · A–Z, 0–9, space, hyphen or slash">
-<button class="primary" id="clap"><svg><use href="#clapper"/></svg>Clap</button>
+<button class="primary" id="clap"><svg><use href="#clapper"/></svg><span>Clap</span></button>
+<select id="delay" aria-label="Clap delay" title="Clap delay">
+<option value="0.5">0.5s</option><option value="2">2s</option><option value="5">5s</option><option value="10">10s</option><option value="15">15s</option>
+</select>
 </div>
 <p class="hint">Press <kbd>Space</kbd> to clap</p>
 </main>
@@ -49,8 +56,10 @@
 </section></main>
 <dialog id="guide"><button class="close" aria-label="Close">×</button><h1>How to sync clips</h1>
 <p>1. Start recording on every device. Keep both codes and all eight dots in view for silent video. Use landscape orientation and a comfortable speaker volume.</p>
-<p>2. Optionally enter a label like A/TAKE-03. Its trailing number advances after each take. Press Clap. After half a second, the slate plays a three-second signal carrying the start time and label. The clock stays live while the dots count fractions of each elapsed second.</p>
-<p>3. Record your take. Open Trim clips to cut to the first click or remove the entire signal. Audio gives the most precise cut.</p></dialog>
+<p>2. Optionally enter a label like A/TAKE-03. Its trailing number advances after each take. Choose a delay and press Clap. A tap sound confirms the press. Delays over two seconds add three warning beeps before the three-second signal.</p>
+<p>3. Record your take. Open Trim clips to cut to the first sync click or remove the entire signal. Audio gives the most precise cut.</p>
+<h2>Fullscreen on iPhone</h2>
+<p>Tap the expand icon to hide the header. If Safari keeps its toolbar, choose Share → Add to Home Screen, enable Open as Web App if shown, then open FrameBell from the Home Screen.</p></dialog>
 <dialog id="login"><button class="close" aria-label="Close">×</button><h1>FrameBell Pro</h1><p>Trim batches and embed timestamps. Register or sign in, then subscribe through Stripe.</p>
 <form id="auth"><input type="email" autocomplete="email" required placeholder="Email" aria-label="Email"><input type="password" minlength="12" required placeholder="Password (12+ characters)" aria-label="Password"><button>Sign in</button><button value="register">Register</button></form>
 <div id="billing" hidden><button id="pay">Subscribe</button><button id="copy">Copy API token</button><button id="logout">Sign out</button></div><p id="message" role="status"></p></dialog>

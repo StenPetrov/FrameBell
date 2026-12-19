@@ -42,6 +42,14 @@ strong{display:block;font:bold min(6vw,6vh,72px) Consolas,monospace;letter-spaci
 .primary:hover{background:#ffe46d;color:black}.primary svg{width:29px;height:29px}
 .controls{display:flex;align-items:stretch;justify-content:center;gap:12px;margin-top:2vh}
 #clap{margin:0;width:min(45%,340px)}
+#delay{width:86px;flex:none;cursor:pointer;background:#22252b;color:#f6f6f6;border:1px solid #49505b;border-radius:14px;font:600 16px Arial;padding:0 8px;text-align:center}
+#delay:focus-visible{outline:2px solid var(--gold)}
+#delay:disabled{opacity:.65;cursor:wait}
+.counting #clap{opacity:1;background:linear-gradient(to right,var(--gold) var(--progress,0%),#ad9955 var(--progress,0%))}
+.expanded:has(#slate:not([hidden])) header{height:0;padding:0;border:0}
+.expanded:has(#slate:not([hidden])) header :is(.brand,nav,#help){display:none}
+.expanded:has(#slate:not([hidden])) #expand{position:fixed;top:6px;right:6px;z-index:3;border-radius:50%;background:#22252b}
+.expanded #slate .duration,.expanded .hint{display:none}
 #label{width:min(50%,260px);min-width:0;padding:0 4px;border:1px solid #49505b;border-radius:14px;background:#17191e;font:bold clamp(18px,4vw,28px) Consolas,monospace;text-align:center;cursor:text}
 #label::placeholder{font:normal 15px Arial;color:#b2b6bf}
 #label:focus{outline:2px solid var(--gold)}
@@ -73,6 +81,13 @@ form input{width:100%;padding:12px;margin-bottom:10px}
   .qr{width:min(38vw,calc(58vh - 142px),475px)}
 }
 @media(max-width:760px),(max-height:700px){
+  .controls{gap:8px}
+  #delay{width:74px;padding:0 4px}
+  #clap{width:min(34%,260px);padding:0 6px;gap:6px;font-size:20px}
+  #clap svg{width:23px}
+  #label{width:min(42%,245px);font-size:clamp(16px,5vw,26px)}
+  #label::placeholder{font-size:14px}
+  .expanded #slate .bar{min-height:38px}
   #slate{position:relative}
   .playing #labelQR:not(:empty){position:absolute;bottom:0;right:16%;width:50px;margin:0;z-index:1}
   .playing:has(#labelQR:not(:empty)) #clap{visibility:hidden}
@@ -115,19 +130,25 @@ form input{width:100%;padding:12px;margin-bottom:10px}
   .playing:has(#labelQR:not(:empty)) .controls{visibility:hidden}
   header{height:44px}
   #slate{position:relative;margin:1svh auto}
-  #slate .bar{position:absolute;top:8svh;left:50%;transform:translateX(-50%);white-space:nowrap}
+  #slate .bar{position:absolute;top:3svh;left:50%;transform:translateX(-50%);white-space:nowrap}
   .codes{grid-template-columns:1fr 1fr;gap:18vw;margin-bottom:2svh}
   #status{font-size:min(2vw,14px)}
   #iso{font-size:12px;margin-top:6px}
   .qr{width:min(38vw,calc(71svh - 70px))}
   strong{font-size:min(6.8vw,10svh)}
-  .controls{position:absolute;top:17svh;left:50%;transform:translateX(-50%);margin:0;width:18vw;flex-direction:column;gap:2svh}
-  #label{width:100%;height:42px;font-size:min(2.6vw,24px);border-radius:9px}
+  .controls{position:absolute;top:12svh;left:50%;transform:translateX(-50%);margin:0;width:18vw;flex-direction:column;gap:1.5svh}
+  #label,#delay,#clap{width:100%;height:clamp(30px,12svh,48px);border-radius:9px}
+  #label{font-size:min(2.6vw,24px)}
   #label::placeholder{font-size:min(1.6vw,15px)}
   #clap{width:100%;font-size:clamp(16px,3vw,26px);padding:0}
   #clap svg{display:none}
   #dots{width:min(92vw,130svh)}
+  .expanded #slate .bar{min-height:0;top:7svh}
+  .expanded .controls{top:17svh}
+  .expanded .qr{width:min(38vw,calc(71svh - 26px))}
+  .expanded:has(#slate:not([hidden])) #expand{top:auto;bottom:4px}
 }
+@media(max-width:375px){#clap svg{display:none}}
 @media(max-width:680px){
   #trim{margin:16px auto}
   #trim .board{padding:22px 4% 26px}

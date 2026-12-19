@@ -82,11 +82,17 @@ $("logout").onclick=async ()=>{
   catch(err) { $("message").textContent=err.message; }
   finally { signOut(); $("login").close(); $("message").textContent=""; }
 };
+function clearDownload(){
+  $("results").replaceChildren();
+  if(download) URL.revokeObjectURL(download);
+  download=undefined;
+}
+const options = document.querySelectorAll("#trim input:not(#files)");
+options.forEach(input=>input.addEventListener("change",clearDownload));
 $("files").onchange=()=>{
   const files=$("files").files;
   $("filename").textContent=files.length>1 ? files.length+" clips selected" : files[0]?.name||"Choose a video or audio clip";
-  $("results").replaceChildren();
-  if(download) URL.revokeObjectURL(download);
+  clearDownload();
 };
 $("process").onclick=async ()=>{
   const files=Array.from($("files").files);
@@ -99,20 +105,26 @@ $("process").onclick=async ()=>{
   files.forEach(file=>body.append("clips",file));
   body.append("edge",document.querySelector("input[name=edge]:checked").value);
   body.append("embed",$("embed").checked);
-  body.append("split",$("split").checked);
+  const split = $("split").checked;
+  body.append("split",split);
+  clearDownload();
+  const enabled = [...options].filter(input=>!input.disabled);
+  enabled.forEach(input=>input.disabled=true);
   $("process").disabled=$("files").disabled=true;
   results.textContent="Uploading and finding the signal…";
   try {
     const response=await request("trim",body);
-    if(download) URL.revokeObjectURL(download);
     download=URL.createObjectURL(await response.blob());
     const link=document.createElement("a");
     link.href=download;
     link.download=response.headers.get("X-FrameBell-Filename") || "framebell.zip";
-    link.textContent="Download trimmed clips and metadata (.zip)";
+    link.textContent=split ? "Download split takes and metadata (.zip)" : "Download trimmed clips and metadata (.zip)";
     results.replaceChildren(link);
   } catch(err) { results.textContent=err.message; }
-  finally { $("process").disabled=$("files").disabled=false; }
+  finally {
+    enabled.forEach(input=>input.disabled=false);
+    $("process").disabled=$("files").disabled=false;
+  }
 };
 setPlan(false);
 window.addEventListener("pageshow",refresh);

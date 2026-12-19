@@ -63,4 +63,29 @@ function frameBell(seconds, label = "") {
   }
   return samples;
 }
-if (typeof module !== "undefined") module.exports = frameBell;
+// Keep the entire countdown and FB1 on one sample clock.
+function clapAudio(seconds, label, delay) {
+  const rate = 48000;
+  const onset = Math.round(delay*rate);
+  const samples = new Float32Array(onset + 3*rate);
+  function beep(start, duration, hz, level) {
+    const offset = Math.round(start*rate);
+    const length = Math.round(duration*rate);
+    for (let i=0; i<length; i++) {
+      const fade = Math.min(i,length-1-i,240)/240;
+      samples[offset+i] = level*fade*Math.sin(2*Math.PI*hz*i/rate);
+    }
+  }
+  beep(0, .055, 720, .32);
+  if (delay > 2) {
+    beep(delay-1.5, .10, 330, .28);
+    beep(delay-1, .10, 330, .28);
+    beep(delay-.5, .35, 660, .28);
+  }
+  samples.set(frameBell(seconds,label),onset);
+  return samples;
+}
+if (typeof module !== "undefined") {
+  module.exports = frameBell;
+  module.exports.clapAudio = clapAudio;
+}

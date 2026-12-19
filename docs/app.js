@@ -54,23 +54,27 @@ setInterval(idle,33);
 function reset(status) {
   busy = false;
   $("clap").disabled = false;
+  $("delay").disabled = false;
+  $("clap").style.removeProperty("--progress");
   $("label").readOnly = false;
-  $("slate").classList.remove("busy","playing");
+  $("slate").classList.remove("busy","playing","counting");
   $("status").textContent = status;
   idle();
 }
 async function clap() {
   if (busy || $("slate").hidden || document.querySelector("dialog[open]")) return;
   busy = true;
+  const delay = Number($("delay").value);
+  $("delay").disabled = true;
   $("clap").disabled = true;
   $("label").readOnly = true;
   $("slate").classList.add("busy");
+  $("slate").classList.toggle("counting",delay > .5);
   $("status").textContent = "Get ready";
   try {
     ctx ??= new AudioContext({latencyHint:"interactive"});
     await ctx.resume();
-    const when = ctx.currentTime + .5;
-    const date = new Date(Date.now()+500);
+    const date = new Date(Date.now()+delay*1000);
     const label = $("label").value;
     $("labelQR").replaceChildren();
     if (label) {
@@ -79,12 +83,14 @@ async function clap() {
       code.make();
       $("labelQR").innerHTML = code.createSvgTag({cellSize:4,margin:16,scalable:true});
     }
-    const signal = frameBell(Math.floor((date.getTime()-date.getTimezoneOffset()*60000)/1000), label);
+    const signal = clapAudio(Math.floor((date.getTime()-date.getTimezoneOffset()*60000)/1000), label, delay);
     const source = ctx.createBufferSource();
     source.buffer = ctx.createBuffer(1,signal.length,48000);
     source.buffer.copyToChannel(signal,0);
     source.connect(ctx.destination);
-    source.start(when);
+    const start = ctx.currentTime;
+    const when = start + delay;
+    source.start(start);
     function animate() {
       const position = ctx.getOutputTimestamp?.();
       const elapsed = (position?.performanceTime ? position.contextTime +
@@ -95,9 +101,14 @@ async function clap() {
         return;
       }
       display(new Date(date.getTime()+elapsed*1000));
-      if (elapsed >= 0) {
-        $("status").textContent = "Playing";
-        $("slate").classList.add("playing");
+      if (elapsed < 0 && delay > .5) {
+        $("clap").style.setProperty("--progress",Math.max(0,100*(1+elapsed/delay))+"%");
+      } else if (elapsed >= 0) {
+        if (!$("slate").classList.contains("playing")) {
+          $("status").textContent = "Playing";
+          $("slate").classList.remove("counting");
+          $("slate").classList.add("playing");
+        }
         bits(Math.floor(elapsed*256));
       }
       requestAnimationFrame(animate);
@@ -107,15 +118,47 @@ async function clap() {
 }
 $("clap").onclick = clap;
 document.addEventListener("keydown",e=>{
-  if (e.code==="Space" && !e.repeat && !e.target.closest("button,input,dialog") && !$("slate").hidden) {
+  if (e.key==="Escape" && document.body.classList.contains("expanded") && !document.querySelector("dialog[open]")) {
+    $("expand").click();
+  }
+  if (e.code==="Space" && !e.repeat && !e.target.closest("button,input,select,dialog") && !$("slate").hidden) {
     e.preventDefault();
     clap();
   }
 });
 $("help").onclick = ()=>$("guide").showModal();
 document.querySelectorAll(".close").forEach(b=>b.onclick=()=>b.closest("dialog").close());
-if(!document.fullscreenEnabled) $("expand").hidden=true;
-$("expand").onclick=()=>document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+const root = document.documentElement;
+const nativeFullscreen = () => document.fullscreenElement || document.webkitFullscreenElement;
+function setExpanded(on) {
+  document.body.classList.toggle("expanded",on);
+  const title = on ? "Exit fullscreen" : "Enter fullscreen";
+  $("expand").title = title;
+  $("expand").setAttribute("aria-label",title);
+  $("expand").querySelector("path").setAttribute("d",on
+    ? "M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"
+    : "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5");
+}
+for (const event of ["fullscreenchange","webkitfullscreenchange"]) {
+  document.addEventListener(event,()=>setExpanded(Boolean(nativeFullscreen())));
+}
+$("expand").onclick=async ()=>{
+  if (document.body.classList.contains("expanded")) {
+    setExpanded(false);
+    if (nativeFullscreen()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    return;
+  }
+  // The compact slate also works when the browser reserves fullscreen for video.
+  setExpanded(true);
+  window.scrollTo(0,0);
+  try {
+    if (document.fullscreenEnabled) await root.requestFullscreen({navigationUI:"hide"});
+    else if (document.webkitFullscreenEnabled) await root.webkitRequestFullscreen();
+  } catch {
+    setExpanded(true);
+  }
+};
+if (navigator.standalone || matchMedia("(display-mode: standalone)").matches) setExpanded(true);
 function route(){
   const trim = location.hash==="#trim";
   $("trim").hidden=!trim;

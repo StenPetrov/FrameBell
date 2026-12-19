@@ -1,0 +1,9 @@
+{
+  "name": "FrameBell",
+  "short_name": "FrameBell",
+  "start_url": "./#slate",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#0d0f12",
+  "background_color": "#0d0f12"
+}
