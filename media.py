@@ -1,5 +1,6 @@
 """FB1 detection and accurate transcoding. All offsets are in seconds."""
 import json
+import re
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -64,7 +65,7 @@ def decode_label(samples):
     return ''.join(alphabet[code-1] for code in codes)
 
 
-def detect_audio(samples):
+def audio_peaks(samples):
     if len(samples) < 3 * RATE:
         return None
     # Normalized correlation tolerates gain changes between clicks.
@@ -74,11 +75,44 @@ def detect_audio(samples):
     score = corr[:size] + near[44800:44800+size] + near[47840:47840+size]
     peaks = np.flatnonzero((score > .65) & (corr[:size] > .16) &
                           (score == cv2.dilate(score[None], np.ones((1, 801), np.uint8))[0]))
+    previous = -3*RATE
     for pos in peaks:
+        if pos-previous < 2.9*RATE:
+            continue
         stamp = decode(samples[pos:])
         if stamp:
-            return float(pos / RATE), stamp, 'audio'
-    return None
+            previous = pos
+            yield int(pos), stamp
+
+
+def detect_audio(samples):
+    return next(((pos/RATE, stamp, 'audio') for pos, stamp in audio_peaks(samples)), None)
+
+
+def cue(start, stamp, method, label=None):
+    data = dict(start=round(max(0., start), 6), date=stamp.date().isoformat(),
+                time=stamp.time().isoformat(), method=method)
+    if label:
+        data['label'] = label
+    return data
+
+
+def audio_cues(source, offset, split):
+    # Overlap windows so an entire signal is available at each boundary.
+    base = 0
+    results = []
+    while True:
+        seek = ['-ss', str(base+offset)] if base else []
+        raw = run('ffmpeg', '-nostdin', *seek, *source, '-map', '0:a:0', '-t', str(SCAN),
+                  '-ac', '1', '-ar', str(RATE), '-f', 'f32le', '-')
+        samples = np.frombuffer(raw, '<f4')
+        for pos, stamp in audio_peaks(samples):
+            start = base + offset + pos/RATE
+            if not results or start-results[-1]['start'] >= 2.9:
+                results.append(cue(start, stamp, 'audio', decode_label(samples[pos:])))
+        if not split or len(samples) < (SCAN-1)*RATE:
+            return results
+        base += SCAN-4
 
 
 def read_bits(frame):
@@ -101,49 +135,149 @@ def read_bits(frame):
     return None
 
 
+def slate_codes(frame):
+    detector = cv2.QRCodeDetector()
+    _, codes, _, _ = detector.detectAndDecodeMulti(frame)
+    found = set(codes)
+    if len(found) >= 3:
+        return found
+    # Multi-code detection often misses the smaller label. Retry isolated
+    # white panels at a common resolution, including the quiet zone.
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    panels = cv2.findContours(cv2.threshold(gray, 170, 255, cv2.THRESH_BINARY)[1],
+                              cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+    for panel in sorted(panels, key=cv2.contourArea, reverse=True)[:16]:
+        x, y, w, h = cv2.boundingRect(panel)
+        if min(w,h) < 42 or not .7 < w/h < 1.4 or cv2.contourArea(panel) < .82*w*h:
+            continue
+        crop = gray[y:y+h,x:x+w]
+        tile = cv2.resize(crop, (232,232), interpolation=cv2.INTER_LINEAR)
+        text, _, _ = detector.detectAndDecode(tile)
+        if not text and max(w,h) < 128:
+            # Sample the version-1 grid (21 modules plus four on each side).
+            grid = cv2.resize(crop, (29,29), interpolation=cv2.INTER_AREA)
+            grid = cv2.threshold(grid, 128, 255, cv2.THRESH_BINARY)[1]
+            tile = cv2.resize(grid, (232,232), interpolation=cv2.INTER_NEAREST)
+            text, _, _ = detector.detectAndDecode(tile)
+        if text:
+            found.add(text)
+    return found
+
+
+def read_codes(frame):
+    codes = slate_codes(frame)
+    stamp = label = millis = None
+    if codes:
+        date = next((v for v in codes if re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', v)), None)
+        clock = next((v for v in codes if re.fullmatch(r'[0-9]{2}:[0-9]{2}:[0-9]{2}', v)), None)
+        if date and clock:
+            try:
+                stamp = datetime.fromisoformat(date+'T'+clock)
+            except ValueError:
+                pass
+        for text in codes:
+            match = re.fullmatch(r'L:([0-9]{3}):([0-9A-Z /-]{1,10})', text)
+            if match:
+                millis, label = int(match[1]), match[2]
+    return stamp, label, millis
+
+
 def read_stamp(frame):
-    qr = cv2.QRCodeDetector()
-    ok, codes, _, _ = qr.detectAndDecodeMulti(frame)
-    if ok:
-        for d in codes:
-            for t in codes:
-                try:
-                    return datetime.strptime(d+' '+t, '%Y-%m-%d %H:%M:%S')
-                except ValueError:
-                    pass
-    return None
+    return read_codes(frame)[0]
 
 
-def detect_video(path):
+def video_cues(path, offset, split):
     video = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
-    observations = []
-    stamp = None
+    observations, stamps, results = [], [], []
+    label = millis = None
+    skip_until = next_read = 0
     try:
-        for _ in range(240*SCAN):
-            ok, frame = video.read()
+        while video.grab():
             sec = video.get(cv2.CAP_PROP_POS_MSEC)/1000
-            if not ok or sec > SCAN:
+            if not split and sec > SCAN:
                 break
+            if sec < skip_until:
+                continue
+            ok, frame = video.retrieve()
+            if not ok:
+                continue
             if frame.shape[1] > 960:
                 frame = cv2.resize(frame, (960, round(960*frame.shape[0]/frame.shape[1])))
             bits = read_bits(frame)
             if bits is None:
+                skip_until = sec+.08
                 continue
             if observations and sec-observations[-1][0] > .35:
                 observations.clear()
-                stamp = None
+                stamps.clear()
+                label = millis = None
             observations.append((sec, bits/256))
-            if not stamp and len(observations)%4 == 1:
-                stamp = read_stamp(frame)
-            if stamp and len(observations)>=8 and sec-observations[0][0] >= 2.65:
-                start = observations[0][0]
-                offsets = [s-v-round(s-v-start) for s,v in observations]
-                median = float(np.median(offsets))
-                if np.median(abs(np.array(offsets)-median)) < .055:
-                    return max(0, median), stamp, 'video'
+            if sec >= next_read:
+                stamp, text, ms = read_codes(frame)
+                next_read = sec + (.3 if stamp else .1)
+                if stamp:
+                    stamps.append((sec, stamp))
+                if text:
+                    label, millis = text, ms
+            if len(observations)<8 or sec-observations[0][0] < 2.65:
+                continue
+            first = observations[0][0]
+            offsets = [s-v-round(s-v-first) for s,v in observations]
+            start = float(np.median(offsets))
+            if stamps and np.median(abs(np.array(offsets)-start)) < .055:
+                # Old slates froze the clock. New ones advance through second
+                # and day boundaries. A label QR supplies the onset fraction.
+                stamp = stamps[0][1]
+                if millis is not None and stamps[-1][1] != stamp:
+                    estimates = [dt-timedelta(seconds=int(max(0, s-start+millis/1000)))
+                                 for s,dt in stamps]
+                    stamp = max(estimates, key=estimates.count)
+                elif stamps[-1][1] != stamp:
+                    stamp -= timedelta(seconds=int(max(0, stamps[0][0]-start)))
+                results.append(cue(start+offset, stamp, 'video', label))
+                if not split:
+                    break
+                skip_until = start+2.99
+                observations.clear()
+                stamps.clear()
+                label = millis = None
+            elif sec-first > 3.1:
+                observations.clear()
+                stamps.clear()
+                label = millis = None
     finally:
         video.release()
-    return None
+    return results
+
+
+def detect_video(path):
+    matches = video_cues(path, 0, False)
+    if matches:
+        item = matches[0]
+        return item['start'], datetime.fromisoformat(item['date']+'T'+item['time']), 'video'
+
+
+def merge_cues(audio, video):
+    # Match by position in the recording, never by the clock being compared.
+    merged = []
+    a = v = 0
+    while a < len(audio) or v < len(video):
+        if a == len(audio) or (v < len(video) and video[v]['start'] < audio[a]['start']-1.45):
+            merged.append(video[v])
+            v += 1
+        elif v == len(video) or audio[a]['start'] < video[v]['start']-1.45:
+            merged.append(audio[a])
+            a += 1
+        else:
+            item = {**video[v], **audio[a], 'sources': ['audio', 'video']}
+            for key in ('date', 'time', 'start', 'label'):
+                if key in audio[a] and key in video[v] and audio[a][key] != video[v][key]:
+                    item['audio_'+key] = audio[a][key]
+                    item['video_'+key] = video[v][key]
+            merged.append(item)
+            a += 1
+            v += 1
+    return merged
 
 
 def run(*args, timeout=120):
@@ -152,34 +286,52 @@ def run(*args, timeout=120):
 
 
 def process(path: Path, edge: str, embed: bool):
+    return next(process_segments(path, edge, embed, False))
+
+
+def label_suffix(label):
+    return '-'+label.replace('/', '_').replace(' ', '_') if label else ''
+
+
+def process_segments(path: Path, edge: str, embed: bool, split: bool):
     formats = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,mp3,aac,wav,flac,avi,mpeg,mpegts,aiff'
     source = ['-v', 'error', '-protocol_whitelist', 'file', '-format_whitelist', formats, '-i', str(path)]
     probe = json.loads(run('ffprobe', *source, '-show_streams', '-show_format', '-of', 'json'))
     streams = {s['codec_type']: s for s in reversed(probe['streams'])
                if not s.get('disposition', {}).get('attached_pic')}
     video = 'video' in streams
-    match = None
-    if 'audio' in streams:
-        raw = run('ffmpeg', '-nostdin', *source, '-map', '0:a:0', '-t', str(SCAN),
-                  '-ac', '1', '-ar', str(RATE), '-f', 'f32le', '-')
-        match = detect_audio(np.frombuffer(raw, '<f4'))
-    if not match and video:
-        match = detect_video(path)
-    if not match:
-        raise ValueError('No complete FrameBell found in the first 60 seconds.')
-    start, stamp, method = match
-    label = decode_label(np.frombuffer(raw, '<f4')[round(start*RATE):]) if method == 'audio' else None
     origin = float(probe['format'].get('start_time', 0))
-    start += float(streams[method].get('start_time', origin))-origin
-    start = max(0, start)
-    cut = start + (3 if edge == 'end' else 0)
-    if cut >= float(probe['format'].get('duration', 'inf')):
+    duration = float(probe['format'].get('duration', 'inf'))
+    offsets = {k: float(s.get('start_time', origin))-origin for k,s in streams.items()}
+    audio = audio_cues(source, offsets['audio'], split) if 'audio' in streams else []
+    visual = video_cues(path, offsets['video'], split) if video else []
+    cues = merge_cues(audio, visual)
+    if not cues:
+        raise ValueError('No complete FrameBell found.' if split else
+                         'No complete FrameBell found in the first 60 seconds.')
+    if not split:
+        cues = cues[:1]
+    emitted = False
+    for i, item in enumerate(cues):
+        cut = round(item['start'] + (3 if edge == 'end' else 0), 6)
+        stop = cues[i+1]['start'] if i+1 < len(cues) else None
+        if cut >= (stop if stop is not None else duration):
+            continue
+        metadata = dict(version=1, **item, duration=3, cut=cut, edge=edge)
+        if split:
+            metadata['take'] = i+1
+            if stop is not None:
+                metadata['stop'] = stop
+        name = path.stem + (f'-take-{i+1:03d}' if split else '') + label_suffix(item.get('label'))
+        output = path.with_name(name + ('.mp4' if video else '.flac'))
+        transcode(source, output, video, metadata, embed)
+        emitted = True
+        yield output, metadata
+    if not emitted:
         raise ValueError('No media remains after the cut.')
-    metadata = dict(version=1, date=stamp.date().isoformat(), time=stamp.time().isoformat(),
-                    method=method, start=round(start, 6), duration=3, cut=round(cut, 6), edge=edge)
-    if label is not None:
-        metadata['label'] = label
-    output = path.with_suffix('.mp4' if video else '.flac')
+
+
+def transcode(source, output, video, metadata, embed):
     options = ['-map_metadata', '-1', '-map_chapters', '-1']
     if video:
         options += ['-map', '0:V:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast',
@@ -189,8 +341,9 @@ def process(path: Path, edge: str, embed: bool):
         options += ['-map', '0:a:0', '-c:a', 'flac']
     if embed:
         options += ['-metadata', 'comment='+json.dumps(metadata)]
-    run('ffmpeg', '-nostdin', *source, '-ss', str(cut), *options, str(output), timeout=900)
+    if 'stop' in metadata:
+        options += ['-t', str(metadata['stop']-metadata['cut'])]
+    run('ffmpeg', '-nostdin', '-ss', str(metadata['cut']), *source, *options, str(output), timeout=900)
     if not run('ffprobe', '-v', 'error', '-show_entries', 'packet=pts', '-read_intervals',
                '%+#1', '-of', 'csv=p=0', str(output)).strip():
         raise ValueError('No media remains after the cut.')
-    return output, metadata

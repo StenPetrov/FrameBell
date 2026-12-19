@@ -17,13 +17,15 @@
 </header>
 <main id="slate">
 <section class="board">
-<div class="bar"><span id="status" role="status">Ready</span><span class="duration"><svg viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m0 8 3-4"/></svg>3.00 s</span></div>
+<div class="bar"><span id="status" role="status">FrameBell Ready</span><span class="duration"><svg viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m0 8 3-4"/></svg>3.00 s</span></div>
 <div class="codes">
 <div><div class="qr" id="dateQR"></div><small>Date</small><strong id="date"></strong></div>
 <div id="wave" aria-hidden="true"></div>
+<div id="labelQR" class="qr" aria-label="Take label QR code"></div>
 <div><div class="qr" id="timeQR"></div><small>Time</small><strong id="time"></strong></div>
 </div>
 <div id="dots" aria-label="Binary fraction of a second, yellow is one and blue is zero"></div>
+<time id="iso"></time>
 </section>
 <div class="controls">
 <input id="label" type="text" aria-label="Optional audio label, up to ten letters, digits, spaces, hyphens or slashes" placeholder="Label (optional)" maxlength="10" autocapitalize="characters" autocomplete="off" spellcheck="false" title="Up to 10 characters · A–Z, 0–9, space, hyphen or slash">
@@ -38,12 +40,16 @@
 <h2>Trim to</h2>
 <label><input type="radio" name="edge" value="start"> Start of FrameBell</label>
 <label><input type="radio" name="edge" value="end" checked> End of FrameBell</label>
-<p><label><input type="checkbox" id="embed" disabled> Embed metadata · Pro</label></p>
+<fieldset class="pro-options">
+<legend>Pro</legend>
+<label><input type="checkbox" id="embed" disabled> Embed metadata</label>
+<label><input type="checkbox" id="split" disabled> Split at every FrameBell</label>
+</fieldset>
 <button class="primary" id="process">Trim clips</button><div id="results" role="status"></div>
 </section></main>
 <dialog id="guide"><button class="close" aria-label="Close">×</button><h1>How to sync clips</h1>
 <p>1. Start recording on every device. Keep both codes and all eight dots in view for silent video. Use landscape orientation and a comfortable speaker volume.</p>
-<p>2. Optionally enter a label like A/TAKE-03. Use up to 10 letters, digits, spaces, hyphens or slashes. Press Clap. After half a second, the slate freezes the local date and time and plays a three-second signal carrying the timestamp and label. The dots count fractions of each elapsed second, with the highest bit on the left.</p>
+<p>2. Optionally enter a label like A/TAKE-03. Its trailing number advances after each take. Press Clap. After half a second, the slate plays a three-second signal carrying the start time and label. The clock stays live while the dots count fractions of each elapsed second.</p>
 <p>3. Record your take. Open Trim clips to cut to the first click or remove the entire signal. Audio gives the most precise cut.</p></dialog>
 <dialog id="login"><button class="close" aria-label="Close">×</button><h1>FrameBell Pro</h1><p>Trim batches and embed timestamps. Register or sign in, then subscribe through Stripe.</p>
 <form id="auth"><input type="email" autocomplete="email" required placeholder="Email" aria-label="Email"><input type="password" minlength="12" required placeholder="Password (12+ characters)" aria-label="Password"><button>Sign in</button><button value="register">Register</button></form>

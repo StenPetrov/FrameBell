@@ -11,6 +11,7 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 import cv2
 import stripe
@@ -23,16 +24,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from media import process
+from media import label_suffix, process_segments
 
 DB = os.getenv('DATABASE', 'framebell.sqlite')
 SITE = os.getenv('SITE_URL', 'http://localhost:8000').rstrip('/') + '/'
+LOCAL_PRO_HASH = os.getenv('LOCAL_PRO_EMAIL_SHA256', '').strip().lower()
 PRICE = os.getenv('STRIPE_PRICE_ID')
 stripe.api_key = os.getenv('STRIPE_SECRET_KEY')
 stripe.default_http_client = stripe.RequestsClient(timeout=12)
 app = FastAPI(title='FrameBell API', docs_url='/api/docs')
 app.add_middleware(CORSMiddleware, allow_origins=['/'.join(SITE.split('/')[:3])],
-                   allow_methods=['GET', 'POST'], allow_headers=['Authorization', 'Content-Type'])
+                   allow_methods=['GET', 'POST'], allow_headers=['Authorization', 'Content-Type'],
+                   expose_headers=['X-FrameBell-Filename'])
 
 
 @app.exception_handler(RequestValidationError)
@@ -121,7 +124,17 @@ def billing():
         raise HTTPException(502, 'Cannot reach billing. Please try again.')
 
 
+def local_pro(user):
+    # A test image must still be explicitly enabled at runtime.
+    return (user is not None and os.getenv('ENABLE_LOCAL_PRO') == '1'
+            and urlsplit(SITE).hostname in {'localhost', '127.0.0.1', '::1'}
+            and LOCAL_PRO_HASH.isascii()
+            and hmac.compare_digest(digest(user['email'].lower()).hex(), LOCAL_PRO_HASH))
+
+
 def pro(user):
+    if local_pro(user):
+        return True
     if not user or not user['customer']:
         return False
     with billing():
@@ -134,13 +147,15 @@ def pro(user):
 def me(user=Depends(account)):
     if not user:
         raise HTTPException(401, 'Sign in first.')
-    return {'email': user['email'], 'pro': pro(user)}
+    return {'email': user['email'], 'pro': pro(user), 'local_pro': local_pro(user)}
 
 
 @app.post('/api/billing')
 def checkout(user=Depends(account)):
     if not user:
         raise HTTPException(401, 'Sign in first.')
+    if local_pro(user):
+        raise HTTPException(409, 'Local Pro access is active. No subscription is needed.')
     with billing():
         customer = user['customer']
         if not customer:
@@ -159,11 +174,11 @@ def checkout(user=Depends(account)):
 
 @app.post('/api/trim')
 def trim(clips: list[UploadFile], edge: Literal['start', 'end'] = Form('end'),
-         embed: bool = Form(False), user=Depends(account)):
+         embed: bool = Form(False), split: bool = Form(False), user=Depends(account)):
     """Return a ZIP with numbered MP4 or FLAC files and metadata.json."""
     if len(clips) > 10:
         raise HTTPException(413, 'Maximum 10 clips.')
-    if (len(clips) > 1 or embed) and not pro(user):
+    if (len(clips) > 1 or embed or split) and not pro(user):
         raise HTTPException(403, 'An active Pro subscription is required.')
     temp = tempfile.TemporaryDirectory()
     root = Path(temp.name)
@@ -181,17 +196,21 @@ def trim(clips: list[UploadFile], edge: Literal['start', 'end'] = Form('end'),
                             raise HTTPException(413, 'Batch exceeds 1 GiB.')
                         dest.write(block)
                 try:
-                    output, meta = process(path, edge, embed)
+                    for output, meta in process_segments(path, edge, embed, split):
+                        manifest.append(dict(input=clip.filename, output=output.name, **meta))
+                        bundle.write(output, output.name)
+                        output.unlink()
                 except ValueError as exc:
                     raise HTTPException(422, f'Clip {index} · {exc}')
                 except (subprocess.SubprocessError, cv2.error):
                     raise HTTPException(422, f'Clip {index} · Unsupported media or processing timeout.')
-                manifest.append(dict(input=clip.filename, output=output.name, **meta))
-                bundle.write(output, output.name)
-                output.unlink()
                 path.unlink()
             bundle.writestr('metadata.json', json.dumps(manifest, indent=2))
-        return FileResponse(archive, filename=archive.name, background=BackgroundTask(temp.cleanup))
+        labels = {item.get('label') for item in manifest}
+        suffix = label_suffix(labels.pop()) if len(labels) == 1 else ''
+        filename = f'framebell{suffix}.zip'
+        return FileResponse(archive, filename=filename, headers={'X-FrameBell-Filename': filename},
+                            background=BackgroundTask(temp.cleanup))
     except BaseException:
         temp.cleanup()
         raise

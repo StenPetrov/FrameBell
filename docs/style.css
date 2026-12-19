@@ -19,7 +19,8 @@ main{width:min(92%,850px);margin:clamp(20px,6vh,80px) auto;text-align:center}
 .busy #status:before{background:var(--gold)}
 .duration{font:15px monospace}.duration svg{width:18px}
 #slate{width:min(96%,1200px);margin:2vh auto}
-#slate .board{padding:2vh 3% 3vh}
+#slate .board{padding:2vh 3% 1vh}
+#iso{display:block;margin-top:9px;font:14px/16px Consolas,monospace;color:#bec3cc}
 .codes{display:grid;grid-template-columns:1fr 12% 1fr;align-items:center;margin:1vh 0 3vh}
 .qr{width:min(38vw,46vh,475px);aspect-ratio:1;background:white;margin:0 auto 1.4vh;border-radius:12px;overflow:hidden}
 .qr svg{display:block;width:100%;height:100%;stroke:none;fill:black}
@@ -33,6 +34,9 @@ strong{display:block;font:bold min(6vw,6vh,72px) Consolas,monospace;letter-spaci
 #dots .on{background:var(--gold)}
 #dots{width:min(100%,105vh);margin:auto;display:flex;justify-content:space-between}
 #dots i{width:10%;display:block}
+#labelQR{display:none}
+.playing #labelQR:not(:empty){display:block;width:100%;margin:0 0 85px;border-radius:4px}
+.playing #wave:has(+ #labelQR:not(:empty)){display:none}
 .playing #dots i{outline:3px solid white;outline-offset:3px}
 .primary{margin:30px auto 0;justify-content:center;background:var(--gold);color:#141414;width:min(340px,100%);height:68px;border-radius:15px;gap:13px;font-size:24px;font-weight:bold}
 .primary:hover{background:#ffe46d;color:black}.primary svg{width:29px;height:29px}
@@ -54,16 +58,24 @@ p,.drop span{color:#b9bec8}
 label{margin-right:12px}input{accent-color:var(--gold)}
 form input{width:100%;padding:12px;margin-bottom:10px}
 #results a,#account,dialog button:not(.close){display:inline-block;color:var(--gold);background:#323336;padding:9px 14px;margin:4px}
-#results{overflow-wrap:anywhere}
+.pro-options{min-width:0;margin:20px 0 0;padding:8px 14px 14px;border:1px solid #414651;border-radius:12px}
+.pro-options legend{padding:0 7px;color:var(--gold);font-weight:600}
+.pro-options label{display:inline-block}
+.pro-options label:has(:disabled){color:#b9bec8}
+#results{overflow-wrap:anywhere;text-align:center}
+#results:not(:empty){padding-top:16px}
 
 [hidden]{display:none!important}
 @media(max-height:1080px){
   header{height:60px}
   .primary{height:54px;margin-top:2vh}
   .hint{margin:12px 0}
-  .qr{width:min(38vw,calc(58vh - 130px),475px)}
+  .qr{width:min(38vw,calc(58vh - 142px),475px)}
 }
 @media(max-width:760px),(max-height:700px){
+  #slate{position:relative}
+  .playing #labelQR:not(:empty){position:absolute;bottom:0;right:16%;width:50px;margin:0;z-index:1}
+  .playing:has(#labelQR:not(:empty)) #clap{visibility:hidden}
   header{height:52px;padding:0 2%}
   .brand{font-size:0;gap:0}
   .tools{gap:0}
@@ -84,23 +96,30 @@ form input{width:100%;padding:12px;margin-bottom:10px}
 @media(max-width:360px){nav svg{display:none}}
 /* Stack the codes when portrait height gives each more space than a half screen. */
 @media(max-aspect-ratio:3/5){
+  .codes{position:relative}
+  .playing #labelQR:not(:empty){position:absolute;top:0;right:0;width:min(22vw,calc(50vw - 19.5svh + 32px));margin:0}
+  .playing:has(#labelQR:not(:empty)) #clap{visibility:visible}
   header{height:52px}
   #wave,.codes small,.hint,#slate .duration{display:none}
   #slate{margin:1svh auto}
   #slate .board{background:none;border:none;box-shadow:none;padding:0}
   #slate .bar{justify-content:center;margin-bottom:1svh}
   .codes{grid-template-columns:1fr;gap:1svh;margin:0 0 1.6svh}
-  .qr{width:min(93vw,calc(39svh - 64px - 5vw));margin-bottom:.5svh}
+  .qr{width:min(93vw,calc(39svh - 74px - 5vw));margin-bottom:.5svh}
   strong{font-size:min(15.5vw,6.5svh);line-height:1.04;margin:0}
   #clap{height:50px}
 }
 /* On short screens place the button in the gap between the codes. */
 @media(max-height:550px) and (orientation:landscape){
+  .playing #labelQR:not(:empty){top:18svh;right:50%;transform:translateX(50%);width:min(18vw,39svh)}
+  .playing:has(#labelQR:not(:empty)) .controls{visibility:hidden}
   header{height:44px}
   #slate{position:relative;margin:1svh auto}
   #slate .bar{position:absolute;top:8svh;left:50%;transform:translateX(-50%);white-space:nowrap}
   .codes{grid-template-columns:1fr 1fr;gap:18vw;margin-bottom:2svh}
-  .qr{width:min(38vw,calc(71svh - 50px))}
+  #status{font-size:min(2vw,14px)}
+  #iso{font-size:12px;margin-top:6px}
+  .qr{width:min(38vw,calc(71svh - 70px))}
   strong{font-size:min(6.8vw,10svh)}
   .controls{position:absolute;top:17svh;left:50%;transform:translateX(-50%);margin:0;width:18vw;flex-direction:column;gap:2svh}
   #label{width:100%;height:42px;font-size:min(2.6vw,24px);border-radius:9px}

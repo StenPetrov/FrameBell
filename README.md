@@ -1,6 +1,6 @@
 # FrameBell
 
-Use one screen and speaker as a common starting mark for cameras and recorders. Start all recorders before pressing **Clap** and keep recording for the take. Keep the screen awake, visible and in focus. Each recording needs the whole three-second sequence within its first minute. Start with moderate speaker volume.
+Use one screen and speaker as a common starting mark for cameras and recorders. Start all recorders before pressing **Clap** and keep recording for the take. Keep the screen awake, visible and in focus. Standard trimming scans the first minute for a complete three-second sequence. Pro splitting scans the entire recording. Start with moderate speaker volume.
 
 ## Local setup
 
@@ -17,24 +17,37 @@ Open [the slate](http://127.0.0.1:8000/), [the trimmer](http://127.0.0.1:8000/#t
 ## FB1 signal
 
 * The browser resumes Web Audio on user interaction and schedules one 144,000-sample mono buffer at 48 kHz for half a second later. The 10 ms swept clicks begin at samples 0, 134400 and 143520. The final click ends at exactly 3 seconds. The clicks peak at full scale with 0.5 ms edge fades. The tone amplitude is 0.24.
-* Both QR strings freeze at the predicted local onset, to whole seconds. The date uses YYYY-MM-dd and time uses HH:mm:ss. Calendar components are packed as an unsigned big-endian 32-bit second count from 1970-01-01 with no time zone adjustment on decode. This represents local wall time, which can repeat during daylight saving changes.
+* The two clock QR codes and local ISO timestamp keep advancing during playback. The audio carries the predicted local onset to whole seconds. The date uses YYYY-MM-dd and time uses HH:mm:ss. Calendar components are packed as an unsigned big-endian 32-bit second count from 1970-01-01 with no time zone adjustment on decode. This represents local wall time, which can repeat during daylight saving changes.
 * Append CRC-8 with polynomial 0x07, initial and final XOR zero, MSB first. Send the five bytes three times starting 200 ms into the buffer. Each two-bit symbol lasts 40 ms and selects 1000, 1600, 2200 or 2800 Hz. The receiver matches the click pattern, compares tone energy, combines repeated symbols and verifies the checksum.
-* Optionally enter up to ten characters in the audio label. Lowercase becomes uppercase. The allowed alphabet is `0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ -/`. Spaces are significant. A successfully decoded label appears as `label` in metadata.json and in embedded Pro metadata. Silent video, blank labels and unreadable labels omit this field.
+* Optionally enter up to ten characters in the audio label. Lowercase becomes uppercase. The allowed alphabet is `0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ -/`. Spaces are significant. A successfully decoded label appears as `label` in metadata.json and in embedded Pro metadata. During playback, an optional third QR code carries L: followed by the three-digit onset millisecond, a colon and the label. The label is omitted when neither source provides it. After playback the slate flashes and increments a numeric suffix, preserving leading zeros. If the result exceeds ten characters it leaves the label unchanged and prompts for an edit.
 * The optional channel starts each repetition alongside the timestamp. Pack marker 0xA (four bits) and ten six-bit character indices (one-based, zero padding), then append the same CRC-8. Each three-bit group selects 1200, 1400, 1800, 2000, 2400, 2600, 3000 or 3200 Hz for 32 ms at amplitude 0.20. The 24 symbols leave 32 ms before the next repetition.
 * While playing, eight outlined circles show floor(256 × fractional elapsed seconds), highest bit first, yellow 1 and blue 0. Idle dots show a fixed preview. Screens skip values according to refresh rate. Silent video detection looks for two readable codes and the animated row, then estimates onset from the dot phases. Keep the row roughly level and the screen large and unobstructed.
-* Detection favors audio. Acoustic travel time, echoes, Bluetooth output latency, camera frame cadence and rolling shutter can shift recorded markers. The sample positions in the generated buffer are deterministic. Cross-device synchronization accuracy needs testing with the intended equipment. This trims leading material only and does not correct drift during the take.
+* Audio and video are detected separately. Signals within 1.45 seconds on the media timeline are paired. For a pair, sources lists both channels. Audio determines the cut and takes precedence for conflicting fields. For example, if times differ the manifest contains time, audio_time and video_time. The same convention applies to date, start and label. A label recovered from just one source is kept. Acoustic travel time, echoes, Bluetooth output latency, camera frame cadence and rolling shutter can shift recorded markers. The sample positions in the generated buffer are deterministic. Cross-device synchronization accuracy needs testing with the intended equipment. This trims leading material only and does not correct drift during the take.
 
 ## HTTP API
 
-Send multipart POST requests to `/api/trim`. Repeat the field `clips` for each file. The optional `edge` value is `start` to keep the signal or `end` (default) to remove it. Set `embed=true` to write the signal and cut details to the output comment tag. Anonymous access allows one file per request. Multiple files and embedding require a Pro bearer token. The batch limit is ten files and 1 GiB total. A failure in any clip rejects the batch with its index.
+Send multipart POST requests to `/api/trim`. Repeat the field `clips` for each file. The optional `edge` value is `start` to keep the signal or `end` (default) to remove it. Set `embed=true` to write the signal and cut details to the output comment tag. Anonymous access allows one file per request. Multiple files, embedding and splitting require a Pro bearer token. Use `split=true` to export one numbered take per signal. A take starts at the selected edge and ends just before the next signal begins, or at the end of the input. Empty intervals are skipped. The manifest includes a take number and a stop offset when another signal follows. The batch limit is ten files and 1 GiB total. A failure in any clip rejects the batch with its index.
 
 ```powershell
 curl.exe --fail-with-body -F "clips=@take.wav" -F "edge=end" http://127.0.0.1:8000/api/trim -o result.zip
 ```
 
-The ZIP contains numbered output files and a metadata.json array in upload order with input/output names, signal version, local date and time, detection method, signal start, duration, trim edge and requested cut offset in seconds. The service decodes and re-encodes the first video and audio streams to H.264/AAC MP4 or audio-only FLAC. It discards other tracks and chapters. Video cuts are constrained to available frames. Keep original files for mastering. Temporary files are cleaned up after the response.
+Output filenames include the detected label with spaces and slashes replaced by underscores. The ZIP name also includes the label when all outputs share it. The ZIP contains numbered output files and a metadata.json array in upload order with input/output names, signal version, local date and time, detection method, signal start, duration, trim edge and requested cut offset in seconds. The service decodes and re-encodes the first video and audio streams to H.264/AAC MP4 or audio-only FLAC. It discards other tracks and chapters. Video cuts are constrained to available frames. Keep original files for mastering. Temporary files are cleaned up after the response.
 
 Register with POST `/api/auth/register` or sign in with POST `/api/auth/login`, sending JSON with email and password (12–256 characters). Both return a 30-day token. Send `Authorization: Bearer <token>` for account operations. GET `/api/me` returns email and Pro status. POST `/api/billing` returns a hosted Stripe URL. POST `/api/logout` revokes the current token. The browser stores the token in session storage. Copy it from the account dialog for API use.
+
+## Local Docker Pro testing
+
+The optional build argument `LOCAL_PRO_EMAIL_SHA256` is the hexadecimal SHA-256 digest of the lowercased email in UTF-8, without a newline. To build a local test image and start a new container from PowerShell, choose an email when prompted.
+
+```powershell
+$email = (Read-Host 'Local test email').Trim().ToLowerInvariant()
+$hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($email)))
+docker build --build-arg "LOCAL_PRO_EMAIL_SHA256=$hash" -t framebell:local .
+docker run -d --name framebell-local -p 127.0.0.1:8080:8000 -e SITE_URL=http://127.0.0.1:8080 -e ENABLE_LOCAL_PRO=1 -v framebell-local-data:/data framebell:local
+```
+
+Register or sign in with the matching email. All Pro features are available without Stripe while the runtime flag is enabled and the site URL uses a loopback hostname. Restart an existing configured container with `docker start framebell-local`. Keep this image local. Registration does not verify email ownership, so anyone with access could claim the test address first. Omit both settings for production.
 
 ## Deployment
 

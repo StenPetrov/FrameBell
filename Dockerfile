@@ -7,6 +7,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY docs docs
 COPY media.py server.py ./
+ARG LOCAL_PRO_EMAIL_SHA256=""
+ENV LOCAL_PRO_EMAIL_SHA256=${LOCAL_PRO_EMAIL_SHA256}
 ENV DATABASE=/data/framebell.sqlite
 USER framebell
 EXPOSE 8000

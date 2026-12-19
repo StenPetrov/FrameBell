@@ -75,6 +75,7 @@ class Tests(unittest.TestCase):
     def test_free(self):
         response = self.client.post('/api/trim', files=[self.file])
         self.assertEqual(response.status_code, 200, response.content[:250])
+        self.assertEqual(response.headers['X-FrameBell-Filename'], 'framebell-A-12__Z009.zip')
         with zipfile.ZipFile(io.BytesIO(response.content)) as z:
             meta = json.loads(z.read('metadata.json'))[0]
             self.assertEqual(meta['cut'], 3.5)
@@ -83,6 +84,7 @@ class Tests(unittest.TestCase):
             self.assertTrue(z.read(meta['output']).startswith(b'fLaC'))
         self.assertEqual(self.client.post('/api/trim', files=[self.file]*2).status_code, 403)
         self.assertEqual(self.client.post('/api/trim', files=[self.file],data={'embed':'true'}).status_code,403)
+        self.assertEqual(self.client.post('/api/trim', files=[self.file],data={'split':'true'}).status_code,403)
         self.assertEqual(self.client.post('/api/trim', files={'clips':('bad.wav',b'bad')}).status_code,422)
 
     def test_account(self):
@@ -101,9 +103,33 @@ class Tests(unittest.TestCase):
             response.raise_for_status()
             with zipfile.ZipFile(io.BytesIO(response.content)) as z:
                 self.assertEqual(len(z.namelist()),3)
-                self.assertIn(b'2025-01-01', z.read('clip-2.flac'))
+                self.assertIn(b'2025-01-01', z.read('clip-2-A-12__Z009.flac'))
         self.client.post('/api/logout',headers=headers).raise_for_status()
         self.assertEqual(self.client.get('/api/me',headers=headers).status_code,401)
+
+    def test_local_pro(self):
+        email = 'local@example.org'
+        with patch.object(server, 'LOCAL_PRO_HASH', server.digest(email).hex()), \
+                patch.object(server, 'SITE', 'http://127.0.0.1:8080/'), \
+                patch.dict(server.os.environ, {'ENABLE_LOCAL_PRO': '1'}):
+            for address in [email.upper(), 'other@example.org']:
+                data = dict(email=address, password='local test password')
+                result = self.client.post('/api/auth/register', json=data)
+                result.raise_for_status()
+                headers = {'Authorization': 'Bearer '+result.json()['token']}
+                expected = address.lower() == email
+                profile = self.client.get('/api/me', headers=headers).json()
+                self.assertEqual(profile['pro'], expected)
+                self.assertEqual(profile['local_pro'], expected)
+                response = self.client.post('/api/trim', headers=headers, files=[self.file]*2,
+                                            data={'embed':'true','split':'true'})
+                self.assertEqual(response.status_code, 200 if expected else 403)
+                if expected:
+                    self.assertEqual(self.client.post('/api/billing', headers=headers).status_code, 409)
+                    with patch.dict(server.os.environ, {'ENABLE_LOCAL_PRO': '0'}):
+                        self.assertFalse(self.client.get('/api/me', headers=headers).json()['pro'])
+                    with patch.object(server, 'SITE', 'https://example.org/'):
+                        self.assertFalse(self.client.get('/api/me', headers=headers).json()['pro'])
 
     def test_mp4(self):
         path = self.root/'video.input'
@@ -116,8 +142,7 @@ class Tests(unittest.TestCase):
         self.assertAlmostEqual(float(info['duration']),4,delta=.04)
         self.assertEqual(json.loads(info['tags']['comment']),meta)
 
-    def test_silent(self):
-        path = self.root/'silent.mp4'
+    def make_slate(self, path, live=False):
         video = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'mp4v'), 25, (800, 480))
         frame = np.zeros((480,800,3),np.uint8)
         for x,text in [(80,'2025-01-01'),(520,'00:00:00')]:
@@ -126,6 +151,10 @@ class Tests(unittest.TestCase):
         for i in range(-25,100):
             frame[300:] = 0
             if 0<=i<75:
+                if live and i%25 == 0:
+                    for x,text,size in [(325,'L:000:CAM09',150),(520,f'00:00:0{4+i//25}',200)]:
+                        code = cv2.QRCodeEncoder_create().encode(text)
+                        frame[50:50+size,x:x+size] = cv2.resize(code,(size,size),interpolation=cv2.INTER_NEAREST)[:,:,None]
                 value = (i%25)*256//25
                 for j in range(8):
                     center = (85+90*j,390)
@@ -133,6 +162,66 @@ class Tests(unittest.TestCase):
                     cv2.circle(frame,center,35,(66,218,255) if value&(128>>j) else (255,139,65),-1)
             video.write(frame)
         video.release()
+
+    def test_silent(self):
+        path = self.root/'silent.mp4'
+        self.make_slate(path)
         start,stamp,method = media.detect_video(path)
         self.assertAlmostEqual(start,1,delta=.01)
         self.assertEqual(str(stamp),'2025-01-01 00:00:00')
+
+    def test_independent_metadata(self):
+        video = self.root/'live.mp4'
+        self.make_slate(video, True)
+        path = self.root/'merged.input'
+        media.run('ffmpeg','-v','error','-i',str(video),'-i',str(self.wav),
+                  '-c:v','copy','-c:a','aac','-f','mp4',str(path))
+        out, meta = media.process(path,'end',True)
+        self.assertEqual(meta['sources'], ['audio','video'])
+        self.assertEqual(meta['video_time'], '00:00:04')
+        self.assertEqual(meta['time'], meta['audio_time'])
+        self.assertEqual(meta['label'], meta['audio_label'])
+        self.assertEqual(meta['video_label'], 'CAM09')
+        self.assertAlmostEqual(meta['video_start'], 1, delta=.01)
+        self.assertAlmostEqual(meta['audio_start'], .5, delta=.001)
+        self.assertNotIn('audio_date', meta)
+
+    def test_split(self):
+        # Include a marker spanning the first scan window and one after it.
+        samples = np.zeros(70*48000, dtype='<i2')
+        for i, start in enumerate([1,58,65]):
+            samples[start*48000:(start+3)*48000] = generate(f'TAKE{i}')*30000
+        path = self.root/'long.wav'
+        with wave.open(str(path),'wb') as f:
+            f.setparams((1,2,48000,0,'NONE','NONE'))
+            f.writeframes(samples.tobytes())
+        with patch.object(server,'pro',return_value=True):
+            response = self.client.post('/api/trim',files={'clips':('long.wav',path.read_bytes())},
+                                        data={'split':'true','edge':'end','embed':'true'})
+        response.raise_for_status()
+        with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+            manifest = json.loads(z.read('metadata.json'))
+            self.assertEqual([m['cut'] for m in manifest],[4,61,68])
+            self.assertEqual([m.get('stop') for m in manifest],[58,65,None])
+            for i, (m,seconds) in enumerate(zip(manifest,[54,4,2])):
+                self.assertEqual(m['output'],f'clip-1-take-{i+1:03d}-TAKE{i}.flac')
+                clip = self.root/m['output']
+                clip.write_bytes(z.read(m['output']))
+                duration = media.run('ffprobe','-v','error','-show_entries','format=duration',
+                                     '-of','csv=p=0',str(clip))
+                self.assertAlmostEqual(float(duration),seconds,places=3)
+
+    def test_split_video(self):
+        slate = self.root/'repeat.mp4'
+        self.make_slate(slate, True)
+        path = self.root/'two.input'
+        media.run('ffmpeg','-v','error','-stream_loop','1','-i',str(slate),
+                  '-c:v','copy','-f','mp4',str(path))
+        segments = list(media.process_segments(path,'start',False,True))
+        self.assertEqual(len(segments),2)
+        for i,(out,meta) in enumerate(segments):
+            self.assertEqual(meta['label'],'CAM09')
+            self.assertAlmostEqual(meta['cut'],1+5*i,delta=.01)
+            duration = media.run('ffprobe','-v','error','-show_entries','format=duration',
+                                 '-of','csv=p=0',str(out))
+            self.assertAlmostEqual(float(duration),5-i,delta=.05)

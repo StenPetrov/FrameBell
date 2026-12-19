@@ -22,14 +22,17 @@ async function request(path,body) {
   }
   return response;
 }
-function setPlan(paid) {
+function setPlan(paid, localPro=false) {
   pro = paid;
   $("account").textContent = pro?"Pro account":token?"Upgrade to Pro":"Get Pro";
   $("auth").hidden = Boolean(token);
   $("billing").hidden = !token;
+  $("pay").hidden = localPro;
   $("pay").textContent = pro?"Manage subscription":"Subscribe";
   $("files").multiple = pro;
   $("embed").disabled = !pro;
+  $("split").disabled = !pro;
+  if(!pro) $("split").checked=false;
   if(!pro) $("embed").checked=false;
   $("limit").textContent=pro?"Up to 10 clips · 1 GiB total":"One clip free · Multiple clips with Pro";
 }
@@ -44,8 +47,8 @@ async function refresh() {
   if(!token) return;
   try {
     const user = await (await request("me")).json();
-    setPlan(user.pro);
-    $("message").textContent=user.email;
+    setPlan(user.pro,user.local_pro);
+    $("message").textContent=user.email+(user.local_pro?" · Local Pro active":"");
   } catch(e) { $("message").textContent=e.message; }
 }
 $("account").onclick=()=>{ $("login").showModal(); refresh(); };
@@ -96,6 +99,7 @@ $("process").onclick=async ()=>{
   files.forEach(file=>body.append("clips",file));
   body.append("edge",document.querySelector("input[name=edge]:checked").value);
   body.append("embed",$("embed").checked);
+  body.append("split",$("split").checked);
   $("process").disabled=$("files").disabled=true;
   results.textContent="Uploading and finding the signal…";
   try {
@@ -104,7 +108,7 @@ $("process").onclick=async ()=>{
     download=URL.createObjectURL(await response.blob());
     const link=document.createElement("a");
     link.href=download;
-    link.download="framebell.zip";
+    link.download=response.headers.get("X-FrameBell-Filename") || "framebell.zip";
     link.textContent="Download trimmed clips and metadata (.zip)";
     results.replaceChildren(link);
   } catch(err) { results.textContent=err.message; }
