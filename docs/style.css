@@ -136,17 +136,21 @@ form input{width:100%;padding:12px;margin-bottom:10px}
   #iso{font-size:12px;margin-top:6px}
   .qr{width:min(38vw,calc(71svh - 70px))}
   strong{font-size:min(6.8vw,10svh)}
-  .controls{position:absolute;top:12svh;left:50%;transform:translateX(-50%);margin:0;width:18vw;flex-direction:column;gap:1.5svh}
-  #label,#delay,#clap{width:100%;height:clamp(30px,12svh,48px);border-radius:9px}
+  .controls{--control-height:clamp(30px,12svh,48px);position:absolute;top:12svh;left:50%;transform:translateX(-50%);margin:0;width:18vw;flex-direction:column;gap:1.5svh}
+  #label,#delay,#clap{width:100%;height:var(--control-height);border-radius:9px}
   #label{font-size:min(2.6vw,24px)}
   #label::placeholder{font-size:min(1.6vw,15px)}
-  #clap{width:100%;font-size:clamp(16px,3vw,26px);padding:0}
+  #clap{height:calc(1.3 * var(--control-height));font-size:clamp(16px,3vw,26px);padding:0}
   #clap svg{display:none}
   #dots{width:min(92vw,130svh)}
   .expanded #slate .bar{min-height:0;top:7svh}
   .expanded .controls{top:17svh}
   .expanded .qr{width:min(38vw,calc(71svh - 26px))}
   .expanded:has(#slate:not([hidden])) #expand{top:auto;bottom:4px}
+}
+@media(max-height:255px) and (orientation:landscape){
+  .controls{top:10svh;gap:3px}
+  #slate .bar{top:1svh}
 }
 @media(max-width:375px){#clap svg{display:none}}
 @media(max-width:680px){
