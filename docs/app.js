@@ -1,10 +1,10 @@
 const $ = id => document.getElementById(id);
 const labelKey = "framebell.slate.label";
-function defaultLabel(now) {
+function defaultLabel(now, suffix = "1") {
   const letter = n => String.fromCharCode(65 + ((n % 26) + 26) % 26);
   // The specified day > 'Z' (90) comparison is false for every calendar day.
   return letter(now.getFullYear()-2025) + letter(now.getMonth()+1)
-    + "B" + letter(now.getDate()) + letter(now.getHours()) + "-1";
+    + "B" + letter(now.getDate()) + letter(now.getHours()) + "-" + suffix;
 }
 function cleanLabel(value) {
   return value.replace(/[^0-9a-zA-Z /-]/g,"").toUpperCase().slice(0,10);
@@ -24,8 +24,11 @@ function restoreLabel() {
     // Use the local clock when storage is blocked.
   }
   // An empty string means the user deliberately cleared the optional label.
-  $("label").value = saved === null ? defaultLabel(new Date()) : cleanLabel(saved);
-  if (saved === null) saveLabel();
+  const generated = saved?.match(/^[A-Z]{5}-(\d+)$/);
+  $("label").value = saved === null || generated
+    ? defaultLabel(new Date(), generated?.[1])
+    : cleanLabel(saved);
+  if ($("label").value !== saved) saveLabel();
 }
 $("label").oninput = e => {
   const input = e.target;
