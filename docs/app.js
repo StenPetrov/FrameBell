@@ -1,0 +1,96 @@
+const $ = id => document.getElementById(id);
+let ctx, busy = false, shown;
+const dots = Array.from({length:8},()=> $("dots").appendChild(document.createElement("i")));
+[8,18,32,15,48,78,38,100,55,27,68,40,18,32,12,7].forEach((h,i)=>{
+  const bar = $("wave").appendChild(document.createElement("i"));
+  bar.style.height = h+"%";
+  bar.style.animationDelay = -i*.13+"s";
+});
+function display(d) {
+  const stamp = Math.floor((d.getTime()-d.getTimezoneOffset()*60000)/1000);
+  if (stamp === shown) return;
+  shown = stamp;
+  const iso = new Date(stamp*1000).toISOString();
+  for(const [id,value] of [["date",iso.slice(0,10)],["time",iso.slice(11,19)]]) {
+    if ($(id).textContent===value) continue;
+    $(id).textContent = value;
+    const code = qrcode(0,"M");
+    code.addData(value,"Alphanumeric");
+    code.make();
+    $(id+"QR").innerHTML = code.createSvgTag({cellSize:4,margin:16,scalable:true});
+  }
+}
+function bits(value) {
+  dots.forEach((dot,i)=>dot.classList.toggle("on",Boolean(value & (128>>i))));
+}
+function idle() {
+  if (!busy) {
+    display(new Date());
+    bits(0b01011010);
+  }
+}
+idle();
+setInterval(idle,150);
+function reset(status) {
+  busy = false;
+  $("clap").disabled = false;
+  $("slate").classList.remove("busy","playing");
+  $("status").textContent = status;
+  idle();
+}
+async function clap() {
+  if (busy || $("slate").hidden || document.querySelector("dialog[open]")) return;
+  busy = true;
+  $("clap").disabled = true;
+  $("slate").classList.add("busy");
+  $("status").textContent = "Get ready";
+  try {
+    ctx ??= new AudioContext({latencyHint:"interactive"});
+    await ctx.resume();
+    const when = ctx.currentTime + .5;
+    const date = new Date(Date.now()+500);
+    const signal = frameBell(Math.floor((date.getTime()-date.getTimezoneOffset()*60000)/1000));
+    const source = ctx.createBufferSource();
+    source.buffer = ctx.createBuffer(1,signal.length,48000);
+    source.buffer.copyToChannel(signal,0);
+    source.connect(ctx.destination);
+    source.start(when);
+    function animate() {
+      const position = ctx.getOutputTimestamp?.();
+      const elapsed = (position?.performanceTime ? position.contextTime +
+        (performance.now()-position.performanceTime)/1000 : ctx.currentTime) - when;
+      if (elapsed >= 3) return reset("Ready");
+      if (elapsed >= 0) {
+        display(date);
+        $("status").textContent = "Playing";
+        $("slate").classList.add("playing");
+        bits(Math.floor(elapsed*256));
+      }
+      requestAnimationFrame(animate);
+    }
+    requestAnimationFrame(animate);
+  } catch (e) { reset("Audio unavailable · try again"); }
+}
+$("clap").onclick = clap;
+document.addEventListener("keydown",e=>{
+  if (e.code==="Space" && !e.repeat && !e.target.closest("button,input,dialog") && !$("slate").hidden) {
+    e.preventDefault();
+    clap();
+  }
+});
+$("help").onclick = ()=>$("guide").showModal();
+document.querySelectorAll(".close").forEach(b=>b.onclick=()=>b.closest("dialog").close());
+if(!document.fullscreenEnabled) $("expand").hidden=true;
+$("expand").onclick=()=>document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+function route(){
+  const trim = location.hash==="#trim";
+  $("trim").hidden=!trim;
+  $("slate").hidden=trim;
+  document.querySelectorAll("nav a").forEach(a=>{
+    if (a.hash===(trim?"#trim":"#slate")) a.setAttribute("aria-current","page");
+    else a.removeAttribute("aria-current");
+  });
+  document.title="FrameBell · "+(trim?"Trim clips":"Sync slate");
+}
+window.addEventListener("hashchange",route);
+route();

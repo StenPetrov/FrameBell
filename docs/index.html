@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FrameBell · Sync slate</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="vendor/qrcode.js"></script><script defer src="signal.js"></script><script defer src="app.js"></script><script defer src="trim.js"></script>
+</head><body>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="clapper" viewBox="0 0 24 24"><path d="M3 10h18v9q0 2-2 2H5q-2 0-2-2zM3 10 2 6l18-4 1 4zM6 5l3 3m3-4 3 3M8 10l-2 4m8-4-2 4m8-4-2 4M3 14h18"/></symbol>
+<symbol id="cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8 8l12 12M8 16 20 4"/></symbol>
+</defs></svg>
+<header>
+<a class="brand" href="#slate"><svg viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M4 24q-2-1 0-3c5-4 0-15 10-16a2 2 0 014 0c10 1 5 12 10 16q2 2 0 3zm8 2h8a4 4 0 01-8 0"/><path d="M2 12q0-5 4-8m24 8q0-5-4-8"/></svg>FrameBell</a>
+<nav><a href="#slate"><svg><use href="#clapper"/></svg>Slate</a><a href="#trim"><svg><use href="#cut"/></svg>Trim clips</a></nav>
+<div class="tools"><button id="help" aria-label="How it works"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 115 0c0 2-2.5 2-2.5 4m0 3h.01"/></svg></button>
+<button id="expand" aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button></div>
+</header>
+<main id="slate">
+<section class="board">
+<div class="bar"><span id="status" role="status">Ready</span><span class="duration"><svg viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m0 8 3-4"/></svg>3.00 s</span></div>
+<div class="codes">
+<div><div class="qr" id="dateQR"></div><small>Date</small><strong id="date"></strong></div>
+<div id="wave" aria-hidden="true"></div>
+<div><div class="qr" id="timeQR"></div><small>Time</small><strong id="time"></strong></div>
+</div>
+<div class="bits"><small>Subsecond</small><div class="key"><i></i>0<i></i>1</div></div>
+<div id="dots" aria-label="Eight binary digits"></div>
+</section>
+<button class="primary" id="clap"><svg><use href="#clapper"/></svg>Clap</button>
+<p class="hint">Press <kbd>Space</kbd> to clap</p>
+</main>
+<main id="trim" hidden>
+<section class="board"><div class="bar"><h1>Trim clips</h1><button id="account">Get Pro</button></div>
+<p>Find the FrameBell signal and keep everything from your chosen cut onward.</p>
+<label class="drop"><svg><use href="#cut"/></svg><b id="filename">Choose a video or audio clip</b><span id="limit">One clip free · Multiple clips with Pro</span><input type="file" accept="audio/*,video/*" id="files"></label>
+<h2>Trim to</h2>
+<label><input type="radio" name="edge" value="start"> Start of FrameBell</label>
+<label><input type="radio" name="edge" value="end" checked> End of FrameBell</label>
+<p><label><input type="checkbox" id="embed" disabled> Embed metadata · Pro</label></p>
+<button class="primary" id="process">Trim clips</button><div id="results" role="status"></div>
+</section></main>
+<dialog id="guide"><button class="close" aria-label="Close">×</button><h1>How to sync clips</h1>
+<p>1. Start recording on every device. Keep both codes and all eight dots in view for silent video. Use landscape orientation and a comfortable speaker volume.</p>
+<p>2. Press Clap. After half a second, the slate freezes the local date and time and plays a three-second signal. The dots count fractions of each elapsed second, with the highest bit on the left.</p>
+<p>3. Record your take. Open Trim clips to cut to the first click or remove the entire signal. Audio gives the most precise cut.</p></dialog>
+<dialog id="login"><button class="close" aria-label="Close">×</button><h1>FrameBell Pro</h1><p>Trim batches and embed timestamps. Register or sign in, then subscribe through Stripe.</p>
+<form id="auth"><input type="email" autocomplete="email" required placeholder="Email" aria-label="Email"><input type="password" minlength="12" required placeholder="Password (12+ characters)" aria-label="Password"><button>Sign in</button><button value="register">Register</button></form>
+<div id="billing" hidden><button id="pay">Subscribe</button><button id="copy">Copy API token</button><button id="logout">Sign out</button></div><p id="message" role="status"></p></dialog>
+</body></html>
