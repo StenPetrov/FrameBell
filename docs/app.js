@@ -1,10 +1,38 @@
 const $ = id => document.getElementById(id);
+const labelKey = "framebell.slate.label";
+function defaultLabel(now) {
+  const letter = n => String.fromCharCode(65 + ((n % 26) + 26) % 26);
+  // The specified day > 'Z' (90) comparison is false for every calendar day.
+  return letter(now.getFullYear()-2025) + letter(now.getMonth()+1)
+    + "B" + letter(now.getDate()) + letter(now.getHours()) + "-1";
+}
+function cleanLabel(value) {
+  return value.replace(/[^0-9a-zA-Z /-]/g,"").toUpperCase().slice(0,10);
+}
+function saveLabel() {
+  try {
+    localStorage.setItem(labelKey, $("label").value);
+  } catch {
+    // The slate still works when browser storage is unavailable.
+  }
+}
+function restoreLabel() {
+  let saved = null;
+  try {
+    saved = localStorage.getItem(labelKey);
+  } catch {
+    // Use the local clock when storage is blocked.
+  }
+  // An empty string means the user deliberately cleared the optional label.
+  $("label").value = saved === null ? defaultLabel(new Date()) : cleanLabel(saved);
+  if (saved === null) saveLabel();
+}
 $("label").oninput = e => {
   const input = e.target;
-  const clean = value => value.replace(/[^0-9a-zA-Z /-]/g,"").toUpperCase().slice(0,10);
-  const cursor = clean(input.value.slice(0,input.selectionStart)).length;
-  input.value = clean(input.value);
+  const cursor = cleanLabel(input.value.slice(0,input.selectionStart)).length;
+  input.value = cleanLabel(input.value);
   input.setSelectionRange(cursor,cursor);
+  saveLabel();
 };
 let ctx, busy = false, shown;
 function advanceLabel() {
@@ -15,6 +43,7 @@ function advanceLabel() {
     $("status").textContent = "Label full · edit before next take";
   } else {
     input.value = next;
+    saveLabel();
   }
   input.animate([{backgroundColor:"#ffda42",color:"#141414"}, {backgroundColor:"#17191e",color:"#fff"}],
                 {duration:600,iterations:2});
@@ -159,8 +188,13 @@ $("expand").onclick=async ()=>{
   }
 };
 if (navigator.standalone || matchMedia("(display-mode: standalone)").matches) setExpanded(true);
+let labelInitialized = false;
 function route(){
   const trim = location.hash==="#trim";
+  if (!trim && !labelInitialized) {
+    restoreLabel();
+    labelInitialized = true;
+  }
   $("trim").hidden=!trim;
   $("slate").hidden=trim;
   document.querySelectorAll("nav a").forEach(a=>{
