@@ -42,7 +42,12 @@ strong{display:block;font:bold min(6vw,6vh,72px) Consolas,monospace;letter-spaci
 .primary:hover{background:#ffe46d;color:black}.primary svg{width:29px;height:29px}
 .controls{display:flex;align-items:stretch;justify-content:center;gap:12px;margin-top:2vh}
 #clap{margin:0;width:min(45%,340px)}
-#delay{width:86px;flex:none;cursor:pointer;background:#22252b;color:#f6f6f6;border:1px solid #49505b;border-radius:14px;font:600 16px Arial;padding:0 8px;text-align:center}
+#delay{
+  width:86px;flex:none;cursor:pointer;appearance:none;-webkit-appearance:none;
+  background:#22252b url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%23e1e4ea' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center / 12px 8px;
+  color:#f6f6f6;border:1px solid #49505b;border-radius:14px;font:600 16px Arial;padding:0 28px 0 8px;text-align:center
+}
+@media(forced-colors:active){#delay{appearance:auto;background-image:none;padding:0 4px}}
 #delay:focus-visible{outline:2px solid var(--gold)}
 #delay:disabled{opacity:.65;cursor:wait}
 .counting #clap{opacity:1;background:linear-gradient(to right,var(--gold) var(--progress,0%),#ad9955 var(--progress,0%))}
@@ -82,7 +87,7 @@ form input{width:100%;padding:12px;margin-bottom:10px}
 }
 @media(max-width:760px),(max-height:700px){
   .controls{gap:8px}
-  #delay{width:74px;padding:0 4px}
+  #delay{width:74px;background-position:right 10px center}
   #clap{width:min(34%,260px);padding:0 6px;gap:6px;font-size:20px}
   #clap svg{width:23px}
   #label{width:min(42%,245px);font-size:clamp(16px,5vw,26px)}

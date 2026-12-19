@@ -1,5 +1,23 @@
 const $ = id => document.getElementById(id);
-const labelKey = "framebell.slate.label";
+function readSetting(name) {
+  try {
+    return localStorage.getItem("framebell.slate."+name);
+  } catch {
+    return null;
+  }
+}
+function saveSetting(name) {
+  try {
+    localStorage.setItem("framebell.slate."+name, $(name).value);
+  } catch {
+    // The slate still works when browser storage is unavailable.
+  }
+}
+const savedDelay = readSetting("delay");
+if (Array.from($("delay").options).some(option => option.value === savedDelay)) {
+  $("delay").value = savedDelay;
+}
+$("delay").onchange = () => saveSetting("delay");
 function defaultLabel(now, suffix = "1") {
   const letter = n => String.fromCharCode(65 + ((n % 26) + 26) % 26);
   // The specified day > 'Z' (90) comparison is false for every calendar day.
@@ -9,33 +27,21 @@ function defaultLabel(now, suffix = "1") {
 function cleanLabel(value) {
   return value.replace(/[^0-9a-zA-Z /-]/g,"").toUpperCase().slice(0,10);
 }
-function saveLabel() {
-  try {
-    localStorage.setItem(labelKey, $("label").value);
-  } catch {
-    // The slate still works when browser storage is unavailable.
-  }
-}
 function restoreLabel() {
-  let saved = null;
-  try {
-    saved = localStorage.getItem(labelKey);
-  } catch {
-    // Use the local clock when storage is blocked.
-  }
+  const saved = readSetting("label");
   // An empty string means the user deliberately cleared the optional label.
   const generated = saved?.match(/^[A-Z]{5}-(\d+)$/);
   $("label").value = saved === null || generated
     ? defaultLabel(new Date(), generated?.[1])
     : cleanLabel(saved);
-  if ($("label").value !== saved) saveLabel();
+  if ($("label").value !== saved) saveSetting("label");
 }
 $("label").oninput = e => {
   const input = e.target;
   const cursor = cleanLabel(input.value.slice(0,input.selectionStart)).length;
   input.value = cleanLabel(input.value);
   input.setSelectionRange(cursor,cursor);
-  saveLabel();
+  saveSetting("label");
 };
 let ctx, busy = false, shown;
 function advanceLabel() {
@@ -46,7 +52,7 @@ function advanceLabel() {
     $("status").textContent = "Label full · edit before next take";
   } else {
     input.value = next;
-    saveLabel();
+    saveSetting("label");
   }
   input.animate([{backgroundColor:"#ffda42",color:"#141414"}, {backgroundColor:"#17191e",color:"#fff"}],
                 {duration:600,iterations:2});
