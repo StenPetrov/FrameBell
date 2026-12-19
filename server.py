@@ -208,7 +208,7 @@ def trim(clips: list[UploadFile], edge: Literal['start', 'end'] = Form('end'),
             bundle.writestr('metadata.json', json.dumps(manifest, indent=2))
         labels = {item.get('label') for item in manifest}
         suffix = label_suffix(labels.pop()) if len(labels) == 1 else ''
-        filename = f'framebell{suffix}.zip'
+        filename = ('framebell-split' if split else 'framebell') + suffix + '.zip'
         return FileResponse(archive, filename=filename, headers={'X-FrameBell-Filename': filename},
                             background=BackgroundTask(temp.cleanup))
     except BaseException:

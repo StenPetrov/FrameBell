@@ -42,6 +42,14 @@ def decode(samples):
     blocks = samples[3200:41600].reshape(3, 20, 640)[:, :, 80:-80]
     power = abs(np.fft.rfft(blocks))[:, :, [30, 48, 66, 84]]
     data = decode_packet(power, 2)
+    if data is None:
+        # Speaker response and room reflections can make a fading tone
+        # louder than the next one. Partially equalize the four channels
+        # and retry the same repetition and CRC checks. Limit noise gain
+        # when a frequency is absent or rare in this timestamp.
+        levels = np.percentile(power, 95, axis=(0, 1))
+        relative = levels / (levels.max() + 1e-9)
+        data = decode_packet(power / np.maximum(relative, .1)**.6, 2)
     if not data or not any(data):
         return None
     return EPOCH + timedelta(seconds=int.from_bytes(data, 'big'))
@@ -115,10 +123,12 @@ def audio_cues(source, offset, split):
         base += SCAN-4
 
 
-def read_bits(frame):
+def read_bits(frame, countdown=None, sec=0):
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(hsv, (95, 90, 105), (130, 255, 255)) | cv2.inRange(
-        hsv, (16, 90, 110), (41, 255, 255))
+    # Camera exposure and screen refresh can desaturate individual dots.
+    # Still require the complete row, white rings and animated bit pattern.
+    mask = cv2.inRange(hsv, (95, 48, 105), (130, 255, 255)) | cv2.inRange(
+        hsv, (16, 48, 110), (41, 255, 255))
     circles = []
     for c in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
         x, y, w, h = cv2.boundingRect(c)
@@ -129,10 +139,45 @@ def read_bits(frame):
         row = [(a,b) for a,b,d in circles if a >= x and abs(b-y)<.65*w and abs(w-d)<.3*w][:8]
         if len(row) != 8 or np.max(abs(np.diff([a for a,b in row])/w-1.28)) > .32:
             continue
+        value = sum(int(hsv[b,a,0]<60) << (7-i) for i,(a,b) in enumerate(row))
         # The active slate has a bright outline around every bit.
         if sum(frame[max(0,b-int(.72*w)):b,a].min(axis=1).max(initial=0)>145 for a,b in row) >= 5:
-            return sum(int(hsv[b,a,0]<60) << (7-i) for i,(a,b) in enumerate(row))
+            return value
+        if countdown is not None and value == 0x5A:
+            countdown.observe(hsv, sec, x, y, w)
     return None
+
+
+class Countdown:
+    """Track the ready indicator changing from green to yellow on an idle slate."""
+    def __init__(self):
+        self.green = []
+        self.last_idle = self.transition = float('-inf')
+
+    def precedes(self, start):
+        elapsed = start - self.transition
+        return any(-.18 <= elapsed-delay <= .3 for delay in (.5, 2, 5, 10, 15))
+
+    def observe(self, hsv, sec, x, y, width):
+        left = max(0, x-width)
+        panel = hsv[:max(0,y-width), left:x+6*width]
+        if not panel.size:
+            return
+        mask = cv2.inRange(panel, (16,60,110), (94,255,255))
+        green = []
+        for contour in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            a,b,w,h = cv2.boundingRect(contour)
+            if not (3 <= w <= width*.42 and .65 < w/h < 1.5 and cv2.contourArea(contour) >= .35*w*h):
+                continue
+            cx, cy = a+w//2, b+h//2
+            hue = panel[cy,cx,0]
+            if 42 <= hue <= 94:
+                green.append((cx+left,cy))
+            elif 16 <= hue <= 41 and sec-self.last_idle < .16:
+                if any(abs(cx+left-u) <= w and abs(cy-v) <= h for u,v in self.green):
+                    self.transition = sec
+        self.green = green
+        self.last_idle = sec
 
 
 def slate_codes(frame):
@@ -191,6 +236,7 @@ def video_cues(path, offset, split):
     observations, stamps, results = [], [], []
     label = millis = None
     skip_until = next_read = 0
+    countdown = Countdown() if split else None
     try:
         while video.grab():
             sec = video.get(cv2.CAP_PROP_POS_MSEC)/1000
@@ -203,9 +249,10 @@ def video_cues(path, offset, split):
                 continue
             if frame.shape[1] > 960:
                 frame = cv2.resize(frame, (960, round(960*frame.shape[0]/frame.shape[1])))
-            bits = read_bits(frame)
+            bits = read_bits(frame, countdown, sec)
             if bits is None:
-                skip_until = sec+.08
+                if countdown is None or countdown.last_idle != sec:
+                    skip_until = sec+.08
                 continue
             if observations and sec-observations[-1][0] > .35:
                 observations.clear()
@@ -234,7 +281,10 @@ def video_cues(path, offset, split):
                     stamp = max(estimates, key=estimates.count)
                 elif stamps[-1][1] != stamp:
                     stamp -= timedelta(seconds=int(max(0, stamps[0][0]-start)))
-                results.append(cue(start+offset, stamp, 'video', label))
+                item = cue(start+offset, stamp, 'video', label)
+                if countdown and countdown.precedes(start):
+                    item['countdown_start'] = round(max(0., countdown.transition+offset), 6)
+                results.append(item)
                 if not split:
                     break
                 skip_until = start+2.99
@@ -293,6 +343,18 @@ def label_suffix(label):
     return '-'+label.replace('/', '_').replace(' ', '_') if label else ''
 
 
+def take_bounds(item, following, edge):
+    # A display can lag the audio. Exclude the whole marker across both
+    # streams when trimming to its end, and never cross the next onset.
+    visual = item.get('video_start', item['start'])
+    cut = max(item['start'], visual)+3 if edge == 'end' else min(item['start'], visual)
+    stop = None
+    if following:
+        stop = min(following.get(k, following['start'])
+                   for k in ('start', 'video_start', 'countdown_start'))
+    return round(cut, 6), stop
+
+
 def process_segments(path: Path, edge: str, embed: bool, split: bool):
     formats = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,mp3,aac,wav,flac,avi,mpeg,mpegts,aiff'
     source = ['-v', 'error', '-protocol_whitelist', 'file', '-format_whitelist', formats, '-i', str(path)]
@@ -314,7 +376,9 @@ def process_segments(path: Path, edge: str, embed: bool, split: bool):
     emitted = False
     for i, item in enumerate(cues):
         cut = round(item['start'] + (3 if edge == 'end' else 0), 6)
-        stop = cues[i+1]['start'] if i+1 < len(cues) else None
+        stop = None
+        if split:
+            cut, stop = take_bounds(item, cues[i+1] if i+1 < len(cues) else None, edge)
         if cut >= (stop if stop is not None else duration):
             continue
         metadata = dict(version=1, **item, duration=3, cut=cut, edge=edge)
@@ -333,16 +397,21 @@ def process_segments(path: Path, edge: str, embed: bool, split: bool):
 
 def transcode(source, output, video, metadata, embed):
     options = ['-map_metadata', '-1', '-map_chapters', '-1']
+    length = round(metadata['stop']-metadata['cut'], 6) if 'stop' in metadata else None
     if video:
+        # Trim before the encoder rounds timestamps to the output frame rate.
+        # Otherwise a frame at the exclusive boundary can round into this take.
+        filters = [f'trim=end={length:.6f}'] if length is not None else []
+        filters.append('pad=ceil(iw/2)*2:ceil(ih/2)*2')
         options += ['-map', '0:V:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast',
-                    '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-pix_fmt', 'yuv420p',
+                    '-vf', ','.join(filters), '-pix_fmt', 'yuv420p',
                     '-c:a', 'aac', '-movflags', '+faststart']
     else:
         options += ['-map', '0:a:0', '-c:a', 'flac']
     if embed:
         options += ['-metadata', 'comment='+json.dumps(metadata)]
-    if 'stop' in metadata:
-        options += ['-t', str(metadata['stop']-metadata['cut'])]
+    if length is not None:
+        options += ['-t', f'{length:.6f}']
     run('ffmpeg', '-nostdin', '-ss', str(metadata['cut']), *source, *options, str(output), timeout=900)
     if not run('ffprobe', '-v', 'error', '-show_entries', 'packet=pts', '-read_intervals',
                '%+#1', '-of', 'csv=p=0', str(output)).strip():

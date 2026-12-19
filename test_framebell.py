@@ -50,6 +50,30 @@ class Tests(unittest.TestCase):
             np.testing.assert_array_equal(click, self.audio[:480])
         self.assertAlmostEqual(float(abs(self.audio[9600:124800]).max()), .24)
 
+    def test_clap_delays(self):
+        for delay in (.5, 2, 5, 10, 15):
+            with self.subTest(delay=delay):
+                raw = subprocess.check_output(['node', '-e',
+                    "const a=require('./docs/signal.js').clapAudio(1735689600,'',Number(process.argv[1]));"
+                    "process.stdout.write(Buffer.from(a.buffer))", str(delay)])
+                samples = np.frombuffer(raw, '<f4')
+                onset = int(delay*48000)
+                np.testing.assert_array_equal(samples[onset:], self.audio)
+                self.assertGreater(abs(samples[:2400]).max(), .2)
+                if delay <= 2:
+                    self.assertFalse(samples[3000:onset].any())
+                else:
+                    for lead, duration, hz in [(1.5,.1,330),(1,.1,330),(.5,.35,660)]:
+                        i = onset - int(lead*48000)
+                        tone = samples[i:i+int(duration*48000)]
+                        self.assertEqual(abs(np.fft.rfft(tone)).argmax()/duration, hz)
+                    self.assertFalse(samples[onset-7000:onset].any())
+                self.assertEqual(media.detect_audio(samples[::3].copy())[0], delay)
+                countdown = media.Countdown()
+                self.assertFalse(countdown.precedes(delay))
+                countdown.transition = 0
+                self.assertTrue(countdown.precedes(delay))
+
     def test_labels(self):
         self.assertIsNone(media.decode_label(self.audio[::3]))
         for label in ('A', '  A /-  ', '0123456789', 'Z-99/TAKE1', '----------'):
@@ -71,6 +95,31 @@ class Tests(unittest.TestCase):
         self.assertEqual(str(stamp), '2025-01-01 00:00:00')
         samples[3200:41600] = 0
         self.assertIsNone(media.detect_audio(samples))
+
+    def test_weak_high_tone_with_echo(self):
+        samples = self.audio[::3].copy()
+        blocks = samples[3200:41600].reshape(-1,640)
+        # Simulate a speaker attenuating 2800 Hz and a reflection of the
+        # preceding symbol that exceeds the direct sound in each repetition.
+        bins = np.array([40,64,88,112])
+        tones = bins[abs(np.fft.rfft(blocks))[:,bins].argmax(axis=1)]
+        for i in np.flatnonzero(tones == 112):
+            blocks[i] *= .25
+            blocks[i] += .09*np.sin(2*np.pi*tones[i-1]*np.arange(640)/640)
+        start, stamp, _ = media.detect_audio(samples)
+        self.assertEqual(start, 0)
+        self.assertEqual(str(stamp), '2025-01-01 00:00:00')
+
+    def test_washed_out_dots(self):
+        frame = np.zeros((90, 720, 3), np.uint8)
+        for i in range(8):
+            center = (45+90*i,45)
+            color = (147,185,205) if i%2 else (255,139,65)
+            cv2.circle(frame, center, 35, color, -1)
+        self.assertIsNone(media.read_bits(frame))
+        for i in range(8):
+            cv2.circle(frame, (45+90*i,45), 40, (255,255,255), 3)
+        self.assertEqual(media.read_bits(frame), 0x55)
 
     def test_free(self):
         response = self.client.post('/api/trim', files=[self.file])
@@ -142,7 +191,7 @@ class Tests(unittest.TestCase):
         self.assertAlmostEqual(float(info['duration']),4,delta=.04)
         self.assertEqual(json.loads(info['tags']['comment']),meta)
 
-    def make_slate(self, path, live=False):
+    def make_slate(self, path, live=False, countdown=False):
         video = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'mp4v'), 25, (800, 480))
         frame = np.zeros((480,800,3),np.uint8)
         for x,text in [(80,'2025-01-01'),(520,'00:00:00')]:
@@ -150,6 +199,11 @@ class Tests(unittest.TestCase):
             frame[50:250,x:x+200] = cv2.resize(code,(200,200),interpolation=cv2.INTER_NEAREST)[:,:,None]
         for i in range(-25,100):
             frame[300:] = 0
+            if countdown and i < 0:
+                cv2.circle(frame,(80,280),6,(0,210,255) if i >= -12 else (0,190,30),-1)
+                for j in range(8):
+                    color = (66,218,255) if 0x5A & (128>>j) else (255,139,65)
+                    cv2.circle(frame,(85+90*j,390),35,color,-1)
             if 0<=i<75:
                 if live and i%25 == 0:
                     for x,text,size in [(325,'L:000:CAM09',150),(520,f'00:00:0{4+i//25}',200)]:
@@ -199,6 +253,7 @@ class Tests(unittest.TestCase):
             response = self.client.post('/api/trim',files={'clips':('long.wav',path.read_bytes())},
                                         data={'split':'true','edge':'end','embed':'true'})
         response.raise_for_status()
+        self.assertEqual(response.headers['X-FrameBell-Filename'], 'framebell-split.zip')
         with zipfile.ZipFile(io.BytesIO(response.content)) as z:
             manifest = json.loads(z.read('metadata.json'))
             self.assertEqual([m['cut'] for m in manifest],[4,61,68])
@@ -211,9 +266,21 @@ class Tests(unittest.TestCase):
                                      '-of','csv=p=0',str(clip))
                 self.assertAlmostEqual(float(duration),seconds,places=3)
 
+    def test_split_boundaries(self):
+        first = dict(start=1., video_start=1.06)
+        second = dict(start=9., video_start=8.9, countdown_start=8.4)
+        for edge in ('start','end'):
+            cut, stop = media.take_bounds(first, second, edge)
+            next_cut, _ = media.take_bounds(second, None, edge)
+            self.assertEqual(cut, 1 if edge=='start' else 4.06)
+            self.assertEqual(stop, 8.4)
+            self.assertLessEqual(stop, next_cut)
+        del second['countdown_start']
+        self.assertEqual(media.take_bounds(first, second, 'end')[1], 8.9)
+
     def test_split_video(self):
         slate = self.root/'repeat.mp4'
-        self.make_slate(slate, True)
+        self.make_slate(slate, True, countdown=True)
         path = self.root/'two.input'
         media.run('ffmpeg','-v','error','-stream_loop','1','-i',str(slate),
                   '-c:v','copy','-f','mp4',str(path))
@@ -224,4 +291,26 @@ class Tests(unittest.TestCase):
             self.assertAlmostEqual(meta['cut'],1+5*i,delta=.01)
             duration = media.run('ffprobe','-v','error','-show_entries','format=duration',
                                  '-of','csv=p=0',str(out))
-            self.assertAlmostEqual(float(duration),5-i,delta=.05)
+            self.assertAlmostEqual(float(duration),4.52 if i==0 else 4,delta=.05)
+            if i == 0:
+                self.assertAlmostEqual(meta['stop'],5.52,delta=.01)
+                # Check actual exported frames, not only the manifest.
+                frames = cv2.VideoCapture(str(out))
+                while frames.grab():
+                    _, last = frames.retrieve()
+                frames.release()
+                self.assertGreater(int(last[280,80,1]), int(last[280,80,2])+80)
+
+    def test_exclusive_stop_between_output_frames(self):
+        source = self.root/'fractional.mp4'
+        self.make_slate(source, countdown=True)
+        output = self.root/'fractional-cut.mp4'
+        # At 25 fps the frame at .520 starts the yellow countdown. After
+        # seeking to .035 it would round to .480, inside the .485 duration.
+        media.transcode(['-v','error','-i',str(source)], output, True,
+                        dict(cut=.035,stop=.520), False)
+        frames = cv2.VideoCapture(str(output))
+        while frames.grab():
+            _, last = frames.retrieve()
+        frames.release()
+        self.assertGreater(int(last[280,80,1]), int(last[280,80,2])+80)
