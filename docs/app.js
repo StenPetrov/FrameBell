@@ -99,6 +99,22 @@ function reset(status) {
   $("status").textContent = status;
   idle();
 }
+function playbackTime(audio) {
+  const now = audio.currentTime;
+  // An output timestamp from before a phone resumed can be seconds out of
+  // date. Only use it to compensate for a plausible output latency.
+  try {
+    const stamp = audio.getOutputTimestamp?.();
+    if (stamp?.performanceTime > 0) {
+      const age = (performance.now()-stamp.performanceTime)/1000;
+      const estimate = stamp.contextTime + age;
+      if (age >= 0 && age < .25 && estimate >= now-.5 && estimate <= now) return estimate;
+    }
+  } catch {
+    // The audio clock also works on browsers without output timestamps.
+  }
+  return now;
+}
 async function clap() {
   if (busy || $("slate").hidden || document.querySelector("dialog[open]")) return;
   busy = true;
@@ -109,9 +125,40 @@ async function clap() {
   $("slate").classList.add("busy");
   $("slate").classList.toggle("counting",delay > .5);
   $("status").textContent = "Get ready";
+  let source, frame, watchdog;
+  let finished = false;
+  function finish(completed) {
+    if (finished) return;
+    finished = true;
+    clearTimeout(watchdog);
+    cancelAnimationFrame(frame);
+    window.removeEventListener("pagehide", interrupt);
+    ctx?.removeEventListener("statechange", checkState);
+    if (source) {
+      source.onended = null;
+      source.disconnect();
+    }
+    if (!completed && ctx) {
+      const failed = ctx;
+      ctx = null;
+      if (failed.state !== "closed") failed.close().catch(()=>{});
+    }
+    reset(completed ? "FrameBell Ready" : "Stopped · retry");
+    if (completed) advanceLabel();
+  }
+  function interrupt() { finish(false); }
+  function checkState() {
+    if (ctx.state !== "running") interrupt();
+  }
   try {
-    ctx ??= new AudioContext({latencyHint:"interactive"});
-    await ctx.resume();
+    if (!ctx || ctx.state === "closed") ctx = new AudioContext({latencyHint:"interactive"});
+    if (ctx.state !== "running") {
+      await Promise.race([ctx.resume(),new Promise((_,reject)=>{
+        watchdog = setTimeout(reject,3000);
+      })]);
+      clearTimeout(watchdog);
+      if (ctx.state !== "running") return interrupt();
+    }
     const date = new Date(Date.now()+delay*1000);
     const label = $("label").value;
     $("labelQR").replaceChildren();
@@ -122,20 +169,28 @@ async function clap() {
       $("labelQR").innerHTML = code.createSvgTag({cellSize:4,margin:16,scalable:true});
     }
     const signal = clapAudio(Math.floor((date.getTime()-date.getTimezoneOffset()*60000)/1000), label, delay);
-    const source = ctx.createBufferSource();
+    source = ctx.createBufferSource();
     source.buffer = ctx.createBuffer(1,signal.length,48000);
     source.buffer.copyToChannel(signal,0);
     source.connect(ctx.destination);
     const start = ctx.currentTime;
     const when = start + delay;
+    let audioEnded = false, visualEnded = false;
+    ctx.addEventListener("statechange",checkState);
+    window.addEventListener("pagehide",interrupt);
+    source.onended = () => {
+      if (ctx.currentTime < when+3-.02) return interrupt();
+      audioEnded = true;
+      if (visualEnded) finish(true);
+    };
+    watchdog = setTimeout(interrupt,(delay+6)*1000);
     source.start(start);
     function animate() {
-      const position = ctx.getOutputTimestamp?.();
-      const elapsed = (position?.performanceTime ? position.contextTime +
-        (performance.now()-position.performanceTime)/1000 : ctx.currentTime) - when;
+      const elapsed = playbackTime(ctx) - when;
       if (elapsed >= 3) {
-        reset("FrameBell Ready");
-        advanceLabel();
+        if (!$("slate").classList.contains("playing")) return interrupt();
+        visualEnded = true;
+        if (audioEnded) finish(true);
         return;
       }
       display(new Date(date.getTime()+elapsed*1000));
@@ -149,10 +204,10 @@ async function clap() {
         }
         bits(Math.floor(elapsed*256));
       }
-      requestAnimationFrame(animate);
+      frame = requestAnimationFrame(animate);
     }
-    requestAnimationFrame(animate);
-  } catch (e) { reset("Audio unavailable · try again"); }
+    frame = requestAnimationFrame(animate);
+  } catch { interrupt(); }
 }
 $("clap").onclick = clap;
 document.addEventListener("keydown",e=>{
