@@ -8,16 +8,32 @@ function readSetting(name) {
 }
 function saveSetting(name) {
   try {
-    localStorage.setItem("framebell.slate."+name, $(name).value);
+    const field = $(name);
+    localStorage.setItem("framebell.slate."+name, field.type==="checkbox" ? field.checked : field.value);
   } catch {
-    // The slate still works when browser storage is unavailable.
+    $("storageNote").textContent = "Browser storage unavailable. Changes apply to this page only.";
   }
 }
-const savedDelay = readSetting("delay");
-if (Array.from($("delay").options).some(option => option.value === savedDelay)) {
-  $("delay").value = savedDelay;
+function updateSettings() {
+  const hints = {
+    immediate:"Tap Clap to start the selected delay.",
+    preload:"Tap Clap once to pre-load, then tap anywhere to start the delay.",
+    hold:"Tap Clap to start the delay, or hold for one second to pre-load and tap anywhere."
+  };
+  $("clap").title = $("behaviorHint").textContent = hints[$("behavior").value];
+  $("view").disabled = $("behavior").value === "immediate";
+  $("durationText").textContent = Number($("duration").value).toFixed(2)+" s";
 }
-$("delay").onchange = () => saveSetting("delay");
+for (const field of document.querySelectorAll("#settings select, #settings input")) {
+  const saved = readSetting(field.id);
+  if (field.type === "checkbox") field.checked = saved !== "false";
+  else if (Array.from(field.options).some(option => option.value === saved)) field.value = saved;
+  field.onchange = () => {
+    saveSetting(field.id);
+    updateSettings();
+  };
+}
+updateSettings();
 function defaultLabel(now, suffix = "1") {
   const letter = n => String.fromCharCode(65 + ((n % 26) + 26) % 26);
   // The specified day > 'Z' (90) comparison is false for every calendar day.
@@ -91,9 +107,10 @@ idle();
 setInterval(idle,33);
 function reset(status) {
   busy = false;
+  root.classList.remove("minimal");
   $("clap").disabled = false;
   $("delay").disabled = false;
-  $("clap").style.removeProperty("--progress");
+  $("slate").style.removeProperty("--progress");
   $("label").readOnly = false;
   $("slate").classList.remove("busy","playing","counting");
   $("status").textContent = status;
@@ -118,7 +135,10 @@ function playbackTime(audio) {
 async function clap() {
   if (busy || $("slate").hidden || document.querySelector("dialog[open]")) return;
   busy = true;
+  disarm();
   const delay = Number($("delay").value);
+  const duration = Number($("duration").value);
+  const flashEnabled = $("flash").checked;
   $("delay").disabled = true;
   $("clap").disabled = true;
   $("label").readOnly = true;
@@ -132,6 +152,8 @@ async function clap() {
     finished = true;
     clearTimeout(watchdog);
     cancelAnimationFrame(frame);
+    $("endFlash").onanimationend = null;
+    $("endFlash").hidden = true;
     window.removeEventListener("pagehide", interrupt);
     ctx?.removeEventListener("statechange", checkState);
     if (source) {
@@ -162,13 +184,14 @@ async function clap() {
     const date = new Date(Date.now()+delay*1000);
     const label = $("label").value;
     $("labelQR").replaceChildren();
-    if (label) {
+    if (label || duration !== 3) {
       const code = qrcode(1,"Q");
-      code.addData("L:"+String(date.getMilliseconds()).padStart(3,"0")+":"+label,"Alphanumeric");
+      const prefix = duration === 3 ? "L" : String(duration);
+      code.addData(prefix+":"+String(date.getMilliseconds()).padStart(3,"0")+":"+label,"Alphanumeric");
       code.make();
       $("labelQR").innerHTML = code.createSvgTag({cellSize:4,margin:16,scalable:true});
     }
-    const signal = clapAudio(Math.floor((date.getTime()-date.getTimezoneOffset()*60000)/1000), label, delay);
+    const signal = clapAudio(Math.floor((date.getTime()-date.getTimezoneOffset()*60000)/1000), label, delay, duration);
     source = ctx.createBufferSource();
     source.buffer = ctx.createBuffer(1,signal.length,48000);
     source.buffer.copyToChannel(signal,0);
@@ -179,23 +202,34 @@ async function clap() {
     ctx.addEventListener("statechange",checkState);
     window.addEventListener("pagehide",interrupt);
     source.onended = () => {
-      if (ctx.currentTime < when+3-.02) return interrupt();
+      if (ctx.currentTime < when+duration-.02) return interrupt();
       audioEnded = true;
       if (visualEnded) finish(true);
     };
-    watchdog = setTimeout(interrupt,(delay+6)*1000);
+    watchdog = setTimeout(interrupt,(delay+duration+3)*1000);
     source.start(start);
     function animate() {
       const elapsed = playbackTime(ctx) - when;
-      if (elapsed >= 3) {
+      if (elapsed >= duration) {
         if (!$("slate").classList.contains("playing")) return interrupt();
-        visualEnded = true;
-        if (audioEnded) finish(true);
+        if (!flashEnabled) {
+          visualEnded = true;
+          if (audioEnded) finish(true);
+          return;
+        }
+        // Start on the first display refresh at the end of the audio timeline.
+        const flash = $("endFlash");
+        flash.onanimationend = () => {
+          flash.hidden = true;
+          visualEnded = true;
+          if (audioEnded) finish(true);
+        };
+        flash.hidden = false;
         return;
       }
       display(new Date(date.getTime()+elapsed*1000));
       if (elapsed < 0 && delay > .5) {
-        $("clap").style.setProperty("--progress",Math.max(0,100*(1+elapsed/delay))+"%");
+        $("slate").style.setProperty("--progress",Math.max(0,100*(1+elapsed/delay))+"%");
       } else if (elapsed >= 0) {
         if (!$("slate").classList.contains("playing")) {
           $("status").textContent = "Playing";
@@ -209,19 +243,74 @@ async function clap() {
     frame = requestAnimationFrame(animate);
   } catch { interrupt(); }
 }
-$("clap").onclick = clap;
+const root = document.documentElement;
+let holdTimer, heldPointer, triggerPressed = false;
+function stopHold() {
+  clearTimeout(holdTimer);
+  heldPointer = undefined;
+}
+function disarm() {
+  stopHold();
+  triggerPressed = false;
+  if (!root.classList.contains("armed")) return;
+  root.classList.remove("armed");
+  if (!busy) root.classList.remove("minimal");
+  $("trigger").hidden = true;
+  $("status").textContent = "FrameBell Ready";
+}
+function arm() {
+  if (busy || $("slate").hidden) return;
+  root.classList.add("armed");
+  root.classList.toggle("minimal",$("view").value === "minimal");
+  $("trigger").hidden = false;
+  $("status").textContent = "Tap anywhere";
+}
+$("clap").addEventListener("contextmenu", e => e.preventDefault());
+$("clap").addEventListener("pointerdown", e => {
+  if ($("behavior").value !== "hold") return;
+  if (!e.isPrimary || e.button !== 0 || busy || root.classList.contains("armed")) return;
+  heldPointer = e.pointerId;
+  $("clap").setPointerCapture(heldPointer);
+  holdTimer = setTimeout(arm, 1000);
+});
+for (const event of ["pointerup","pointercancel","lostpointercapture"]) {
+  $("clap").addEventListener(event, e => {
+    if (heldPointer === e.pointerId) stopHold();
+  });
+}
+window.addEventListener("pagehide", disarm);
+document.addEventListener("visibilitychange", () => { if (document.hidden) disarm(); });
+// A touch browser may retarget the release click to the overlay. Only
+// accept a click that began there, or a keyboard/assistive activation.
+$("trigger").onpointerdown = () => { triggerPressed = true; };
+$("trigger").onpointercancel = () => { triggerPressed = false; };
+$("clap").onclick = () => {
+  if (!root.classList.contains("armed")) {
+    if ($("behavior").value === "preload") arm();
+    else clap();
+  }
+};
+$("trigger").onclick = e => {
+  if (e.detail && !triggerPressed) return;
+  clap();
+};
 document.addEventListener("keydown",e=>{
+  if (root.classList.contains("armed")) {
+    e.preventDefault();
+    if (e.key === "Escape") disarm();
+    if (!e.repeat && (e.code === "Space" || e.key === "Enter")) $("trigger").click();
+    return;
+  }
   if (e.key==="Escape" && document.body.classList.contains("expanded") && !document.querySelector("dialog[open]")) {
     $("expand").click();
   }
   if (e.code==="Space" && !e.repeat && !e.target.closest("button,input,select,dialog") && !$("slate").hidden) {
     e.preventDefault();
-    clap();
+    $("clap").click();
   }
 });
 $("help").onclick = ()=>$("guide").showModal();
 document.querySelectorAll(".close").forEach(b=>b.onclick=()=>b.closest("dialog").close());
-const root = document.documentElement;
 const nativeFullscreen = () => document.fullscreenElement || document.webkitFullscreenElement;
 function setExpanded(on) {
   document.body.classList.toggle("expanded",on);
@@ -254,18 +343,19 @@ $("expand").onclick=async ()=>{
 if (navigator.standalone || matchMedia("(display-mode: standalone)").matches) setExpanded(true);
 let labelInitialized = false;
 function route(){
-  const trim = location.hash==="#trim";
-  if (!trim && !labelInitialized) {
+  disarm();
+  const pages = {slate:"Sync slate",trim:"Trim clips",settings:"Settings"};
+  const id = Object.keys(pages).find(name=>location.hash==="#"+name) || "slate";
+  if (id==="slate" && !labelInitialized) {
     restoreLabel();
     labelInitialized = true;
   }
-  $("trim").hidden=!trim;
-  $("slate").hidden=trim;
+  for (const name of Object.keys(pages)) $(name).hidden = name!==id;
   document.querySelectorAll("nav a").forEach(a=>{
-    if (a.hash===(trim?"#trim":"#slate")) a.setAttribute("aria-current","page");
+    if (a.hash==="#"+id) a.setAttribute("aria-current","page");
     else a.removeAttribute("aria-current");
   });
-  document.title="FrameBell · "+(trim?"Trim clips":"Sync slate");
+  document.title="FrameBell · "+pages[id];
 }
 window.addEventListener("hashchange",route);
 route();

@@ -8,8 +8,10 @@ function withChecksum(bytes) {
   return [...bytes, crc];
 }
 
-function frameBell(seconds, label = "") {
-  const rate = 48000, samples = new Float32Array(3 * rate);
+function frameBell(seconds, label = "", duration = 3) {
+  if (![2,3,5].includes(duration)) throw new RangeError("Unsupported duration");
+  const rate = 48000, samples = new Float32Array(duration * rate);
+  const repeats = Math.floor((duration-.4)/.8);
   const tau = 2 * Math.PI;
   // Short edge fades keep most of each 10 ms sweep at full amplitude.
   const click = new Float32Array(480);
@@ -21,7 +23,7 @@ function frameBell(seconds, label = "") {
     peak = Math.max(peak, Math.abs(click[i]));
   }
   for (let i = 0; i < click.length; i++) click[i] /= peak;
-  for (const offset of [0, 134400, 143520]) samples.set(click, offset);
+  for (const offset of [0, samples.length-9600, samples.length-click.length]) samples.set(click, offset);
   function tone(index, length, hz, level) {
     for (let i=0;i<length;i++) {
       const fade = Math.min(i,length-1-i,144)/144;
@@ -29,8 +31,10 @@ function frameBell(seconds, label = "") {
     }
   }
   const bytes = withChecksum([seconds>>>24, seconds>>>16&255, seconds>>>8&255, seconds&255]);
+  // Include duration in the timestamp check while preserving legacy 3s packets.
+  if (duration !== 3) bytes[4] ^= duration;
   let index = 9600;
-  for (let repeat=0;repeat<3;repeat++) {
+  for (let repeat=0;repeat<repeats;repeat++) {
     for (const b of bytes) {
       for (let shift=6;shift>=0;shift-=2) {
         const hz = 1000 + 600*((b>>shift)&3);
@@ -53,7 +57,7 @@ function frameBell(seconds, label = "") {
     const packet = withChecksum(data).map(b=>b.toString(2).padStart(8,"0")).join("");
     // Use frequencies between timestamp tones so both channels play together.
     const frequencies = [1200,1400,1800,2000,2400,2600,3000,3200];
-    for (let repeat=0;repeat<3;repeat++) {
+    for (let repeat=0;repeat<repeats;repeat++) {
       let pos = 9600 + repeat*38400;
       for (const symbol of packet.match(/.../g)) {
         tone(pos,1536,frequencies[parseInt(symbol,2)],.20);
@@ -64,10 +68,10 @@ function frameBell(seconds, label = "") {
   return samples;
 }
 // Keep the entire countdown and FB1 on one sample clock.
-function clapAudio(seconds, label, delay) {
+function clapAudio(seconds, label, delay, duration = 3) {
   const rate = 48000;
   const onset = Math.round(delay*rate);
-  const samples = new Float32Array(onset + 3*rate);
+  const samples = new Float32Array(onset + duration*rate);
   function beep(start, duration, hz, level) {
     const offset = Math.round(start*rate);
     const length = Math.round(duration*rate);
@@ -82,7 +86,7 @@ function clapAudio(seconds, label, delay) {
     beep(delay-1, .10, 330, .28);
     beep(delay-.5, .35, 660, .28);
   }
-  samples.set(frameBell(seconds,label),onset);
+  samples.set(frameBell(seconds,label,duration),onset);
   return samples;
 }
 if (typeof module !== "undefined") {
