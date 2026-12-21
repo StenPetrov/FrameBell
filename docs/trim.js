@@ -1,8 +1,9 @@
 // Leave empty when API and UI share an origin. Set the cloud origin for Pages.
 const API = "";
-let token = sessionStorage.getItem("framebell") || "";
+let token = "";
+try { token = sessionStorage.getItem("framebell") || ""; } catch (error) { /* Storage disabled. */ }
 let pro = false;
-let download;
+const downloads = [];
 async function request(path,body) {
   if(!API && (location.hostname.endsWith(".github.io") || location.protocol==="file:")) {
     throw Error("The trimming server has not been connected to this site.");
@@ -12,7 +13,7 @@ async function request(path,body) {
   let response;
   try {
     response = await fetch(API+"/api/"+path,{headers,method:body===undefined?"GET":"POST",body});
-  } catch {
+  } catch (error) {
     throw Error("Could not reach the FrameBell server.");
   }
   if(!response.ok) {
@@ -37,7 +38,7 @@ function setPlan(paid, localPro=false) {
   $("limit").textContent=pro?"Up to 10 clips · 1 GiB total":"One clip free · Multiple clips with Pro";
 }
 function signOut(){
-  sessionStorage.removeItem("framebell");
+  try { sessionStorage.removeItem("framebell"); } catch (error) { /* Storage disabled. */ }
   token="";
   $("files").value="";
   $("files").onchange();
@@ -51,21 +52,27 @@ async function refresh() {
     $("message").textContent=user.email+(user.local_pro?" · Local Pro active":"");
   } catch(e) { $("message").textContent=e.message; }
 }
-$("account").onclick=()=>{ $("login").showModal(); refresh(); };
+$("account").onclick=()=>{ openDialog($("login")); refresh(); };
 $("copy").onclick=async ()=>{
   try {
     await navigator.clipboard.writeText(token);
     $("message").textContent="API token copied. Keep it private. Signing out revokes it.";
-  } catch { $("message").textContent="Clipboard unavailable. Use the login API to request a token."; }
+  } catch (error) { $("message").textContent="Clipboard unavailable. Use the login API to request a token."; }
 };
+let authAction = "login";
+$("auth").addEventListener("click",e=>{
+  if (e.target.tagName==="BUTTON") authAction = e.target.value || "login";
+});
 $("auth").onsubmit=async e=>{
   e.preventDefault();
   const form=e.currentTarget;
   try {
-    const response=await request("auth/"+(e.submitter?.value||"login"),
+    const action = e.submitter ? e.submitter.value || "login" : authAction;
+    authAction = "login";
+    const response=await request("auth/"+action,
       JSON.stringify({email:form[0].value,password:form[1].value}));
     token=(await response.json()).token;
-    sessionStorage.setItem("framebell",token);
+    try { sessionStorage.setItem("framebell",token); } catch (error) { /* Keep the session in memory. */ }
     form.reset();
     setPlan(false);
     await refresh();
@@ -80,18 +87,27 @@ $("pay").onclick=async ()=>{
 $("logout").onclick=async ()=>{
   try { await request("logout",null); }
   catch(err) { $("message").textContent=err.message; }
-  finally { signOut(); $("login").close(); $("message").textContent=""; }
+  finally { signOut(); closeDialog($("login")); $("message").textContent=""; }
 };
 function clearDownload(){
-  $("results").replaceChildren();
-  if(download) URL.revokeObjectURL(download);
-  download=undefined;
+  $("results").textContent="";
+  for(const url of downloads) URL.revokeObjectURL(url);
+  downloads.length=0;
 }
+function addDownload(blob,name) {
+  const link=document.createElement("a");
+  link.href=URL.createObjectURL(blob);
+  downloads.push(link.href);
+  link.download=name;
+  link.textContent="Download "+name;
+  $("results").appendChild(link);
+}
+$("mediaOnly").addEventListener("change",clearDownload);
 const options = document.querySelectorAll("#trim input:not(#files)");
 options.forEach(input=>input.addEventListener("change",clearDownload));
 $("files").onchange=()=>{
   const files=$("files").files;
-  $("filename").textContent=files.length>1 ? files.length+" clips selected" : files[0]?.name||"Choose a video or audio clip";
+  $("filename").textContent=files.length>1 ? files.length+" clips selected" : files.length ? files[0].name : "Choose a video or audio clip";
   clearDownload();
 };
 $("process").onclick=async ()=>{
@@ -107,23 +123,28 @@ $("process").onclick=async ()=>{
   body.append("embed",$("embed").checked);
   const split = $("split").checked;
   body.append("split",split);
+  body.append("media_only",$("mediaOnly").checked);
   clearDownload();
   const enabled = [...options].filter(input=>!input.disabled);
   enabled.forEach(input=>input.disabled=true);
-  $("process").disabled=$("files").disabled=true;
+  $("process").disabled=$("files").disabled=$("mediaOnly").disabled=true;
   results.textContent="Uploading and finding the signal…";
   try {
     const response=await request("trim",body);
-    download=URL.createObjectURL(await response.blob());
-    const link=document.createElement("a");
-    link.href=download;
-    link.download=response.headers.get("X-FrameBell-Filename") || "framebell.zip";
-    link.textContent=split ? "Download split takes and metadata (.zip)" : "Download trimmed clips and metadata (.zip)";
-    results.replaceChildren(link);
+    if((response.headers.get("Content-Type")||"").startsWith("multipart/form-data")) {
+      const media=(await response.formData()).getAll("clips");
+      results.textContent="";
+      for(const file of media) addDownload(file,file.name);
+    } else {
+      const name=decodeURIComponent(response.headers.get("X-FrameBell-Filename") || "framebell.zip");
+      const blob=await response.blob();
+      results.textContent="";
+      addDownload(blob,name);
+    }
   } catch(err) { results.textContent=err.message; }
   finally {
     enabled.forEach(input=>input.disabled=false);
-    $("process").disabled=$("files").disabled=false;
+    $("process").disabled=$("files").disabled=$("mediaOnly").disabled=false;
   }
 };
 setPlan(false);

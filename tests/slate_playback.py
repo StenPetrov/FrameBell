@@ -12,7 +12,10 @@ def check_settings(page):
     for name,value in choices.items():
         page.select_option('#'+name,value)
     page.uncheck('#flash')
+    assert not page.is_checked('#mediaOnly')
+    page.check('#mediaOnly')
     page.reload()
+    assert page.is_checked('#mediaOnly')
     assert not page.is_checked('#flash')
     for name,value in choices.items():
         assert page.input_value('#'+name)==value
@@ -148,14 +151,65 @@ def check_playback(page):
     assert page.input_value('#label') == 'TAKE-011'
 
 
+def check_legacy_tablet(browser, url):
+    """Exercise compatibility branches in Edge, not an actual iOS runtime."""
+    page = browser.new_page(has_touch=True, is_mobile=True, viewport={'width':768,'height':940})
+    page.set_default_timeout(7000)
+    errors = []
+    page.on('pageerror',lambda error: errors.append(str(error)))
+    page.add_init_script("""
+        window.webkitAudioContext = window.AudioContext;
+        window.AudioContext = window.PointerEvent = undefined;
+        window.webkitAudioContext.prototype.getOutputTimestamp = undefined;
+        HTMLDialogElement.prototype.showModal = HTMLDialogElement.prototype.close = undefined;
+        Element.prototype.animate = Element.prototype.replaceChildren = undefined;
+        Object.defineProperty(navigator,'wakeLock',{value:undefined});
+    """)
+    with page.expect_response('**/style.css*') as response:
+        page.goto(url)
+    css = response.value.text()
+    css = css.replace('@supports not (aspect-ratio:1/1)','@media all')
+    css = css.replace('@supports not (height:1svh)','@media all')
+    css = css.replace('aspect-ratio:1','ignored:1').replace('svh','invalidunit')
+    page.locator('link[rel="stylesheet"]').evaluate('el=>el.remove()')
+    page.add_style_tag(content=css)
+    for width,height in [(768,940),(1024,680)]:
+        page.set_viewport_size(dict(width=width,height=height))
+        page.wait_for_selector('#timeQR svg')
+        assert page.locator('#dots i').count()==8
+        for selector in ['#dateQR svg','#timeQR svg','#dots i:first-child']:
+            box = page.locator(selector).bounding_box()
+            assert box and box['height']>35 and abs(box['height']-box['width'])<1, box
+        assert page.is_hidden('#guide') and page.is_hidden('#login')
+        assert page.locator('#clap').bounding_box()['y'] < height
+    page.tap('#help')
+    page.wait_for_selector('#guide.fallback[open]')
+    page.tap('#guide .close')
+    page.tap('nav a[href="#trim"]')
+    page.tap('#account')
+    page.wait_for_selector('#login.fallback[open]')
+    page.tap('#login .close')
+    page.tap('nav a[href="#slate"]')
+    page.fill('#label','IPAD-1')
+    page.tap('#clap')
+    page.wait_for_selector('.playing')
+    page.wait_for_selector('.busy',state='detached')
+    assert page.input_value('#label')=='IPAD-2'
+    assert not errors, errors
+    page.close()
+
+
 if __name__ == '__main__':
     local = Path(__file__).resolve().parents[1] / 'docs' / 'index.html'
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel='msedge')
         page = browser.new_page(has_touch=True, is_mobile=True, viewport={'width':844,'height':390})
-        page.goto(sys.argv[1] if len(sys.argv)>1 else local.as_uri())
+        url = sys.argv[1] if len(sys.argv)>1 else local.as_uri()
+        page.goto(url)
         check_hold(page)
         check_playback(page)
         check_settings(page)
         check_minimal_portrait(page)
+        if url.startswith('http'):
+            check_legacy_tablet(browser,url)
         browser.close()

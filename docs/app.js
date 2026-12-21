@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 function readSetting(name) {
   try {
     return localStorage.getItem("framebell.slate."+name);
-  } catch {
+  } catch (error) {
     return null;
   }
 }
@@ -10,7 +10,7 @@ function saveSetting(name) {
   try {
     const field = $(name);
     localStorage.setItem("framebell.slate."+name, field.type==="checkbox" ? field.checked : field.value);
-  } catch {
+  } catch (error) {
     $("storageNote").textContent = "Browser storage unavailable. Changes apply to this page only.";
   }
 }
@@ -26,7 +26,7 @@ function updateSettings() {
 }
 for (const field of document.querySelectorAll("#settings select, #settings input")) {
   const saved = readSetting(field.id);
-  if (field.type === "checkbox") field.checked = saved !== "false";
+  if (field.type === "checkbox") field.checked = saved === null ? field.defaultChecked : saved === "true";
   else if (Array.from(field.options).some(option => option.value === saved)) field.value = saved;
   field.onchange = () => {
     saveSetting(field.id);
@@ -46,9 +46,9 @@ function cleanLabel(value) {
 function restoreLabel() {
   const saved = readSetting("label");
   // An empty string means the user deliberately cleared the optional label.
-  const generated = saved?.match(/^[A-Z]{5}-(\d+)$/);
+  const generated = saved && saved.match(/^[A-Z]{5}-(\d+)$/);
   $("label").value = saved === null || generated
-    ? defaultLabel(new Date(), generated?.[1])
+    ? defaultLabel(new Date(), generated ? generated[1] : "1")
     : cleanLabel(saved);
   if ($("label").value !== saved) saveSetting("label");
 }
@@ -70,8 +70,8 @@ function advanceLabel() {
     input.value = next;
     saveSetting("label");
   }
-  input.animate([{backgroundColor:"#ffda42",color:"#141414"}, {backgroundColor:"#17191e",color:"#fff"}],
-                {duration:600,iterations:2});
+  input.classList.add("advanced");
+  setTimeout(()=>input.classList.remove("advanced"),1200);
 }
 const dots = Array.from({length:8},()=> $("dots").appendChild(document.createElement("i")));
 [8,18,32,15,48,78,38,100,55,27,68,40,18,32,12,7].forEach((h,i)=>{
@@ -121,13 +121,13 @@ function playbackTime(audio) {
   // An output timestamp from before a phone resumed can be seconds out of
   // date. Only use it to compensate for a plausible output latency.
   try {
-    const stamp = audio.getOutputTimestamp?.();
-    if (stamp?.performanceTime > 0) {
+    const stamp = audio.getOutputTimestamp && audio.getOutputTimestamp();
+    if (stamp && stamp.performanceTime > 0) {
       const age = (performance.now()-stamp.performanceTime)/1000;
       const estimate = stamp.contextTime + age;
       if (age >= 0 && age < .25 && estimate >= now-.5 && estimate <= now) return estimate;
     }
-  } catch {
+  } catch (error) {
     // The audio clock also works on browsers without output timestamps.
   }
   return now;
@@ -155,7 +155,7 @@ async function clap() {
     $("endFlash").onanimationend = null;
     $("endFlash").hidden = true;
     window.removeEventListener("pagehide", interrupt);
-    ctx?.removeEventListener("statechange", checkState);
+    if (ctx) ctx.removeEventListener("statechange", checkState);
     if (source) {
       source.onended = null;
       source.disconnect();
@@ -163,7 +163,7 @@ async function clap() {
     if (!completed && ctx) {
       const failed = ctx;
       ctx = null;
-      if (failed.state !== "closed") failed.close().catch(()=>{});
+      if (failed.state !== "closed" && failed.close) failed.close().catch(()=>{});
     }
     reset(completed ? "FrameBell Ready" : "Stopped · retry");
     if (completed) advanceLabel();
@@ -173,8 +173,10 @@ async function clap() {
     if (ctx.state !== "running") interrupt();
   }
   try {
-    if (!ctx || ctx.state === "closed") ctx = new AudioContext({latencyHint:"interactive"});
-    if (ctx.state !== "running") {
+    if (!ctx || ctx.state === "closed") {
+      ctx = window.AudioContext ? new AudioContext({latencyHint:"interactive"}) : new window.webkitAudioContext();
+    }
+    if (ctx.state && ctx.state !== "running") {
       await Promise.race([ctx.resume(),new Promise((_,reject)=>{
         watchdog = setTimeout(reject,3000);
       })]);
@@ -183,7 +185,8 @@ async function clap() {
     }
     const date = new Date(Date.now()+delay*1000);
     const label = $("label").value;
-    $("labelQR").replaceChildren();
+    $("labelQR").textContent = "";
+    $("slate").classList.toggle("has-label",Boolean(label) || duration !== 3);
     if (label || duration !== 3) {
       const code = qrcode(1,"Q");
       const prefix = duration === 3 ? "L" : String(duration);
@@ -194,7 +197,7 @@ async function clap() {
     const signal = clapAudio(Math.floor((date.getTime()-date.getTimezoneOffset()*60000)/1000), label, delay, duration);
     source = ctx.createBufferSource();
     source.buffer = ctx.createBuffer(1,signal.length,48000);
-    source.buffer.copyToChannel(signal,0);
+    source.buffer.getChannelData(0).set(signal);
     source.connect(ctx.destination);
     const start = ctx.currentTime;
     const when = start + delay;
@@ -241,7 +244,7 @@ async function clap() {
       frame = requestAnimationFrame(animate);
     }
     frame = requestAnimationFrame(animate);
-  } catch { interrupt(); }
+  } catch (error) { interrupt(); }
 }
 const root = document.documentElement;
 let holdTimer, heldPointer, triggerPressed = false;
@@ -266,6 +269,21 @@ function arm() {
   $("status").textContent = "Tap anywhere";
 }
 $("clap").addEventListener("contextmenu", e => e.preventDefault());
+if (!window.PointerEvent) {
+  // Older touch browsers deliver a synthetic click after touchend.
+  $("clap").addEventListener("touchstart", e => {
+    if ($("behavior").value === "hold" && e.touches.length === 1 && !busy) {
+      holdTimer = setTimeout(arm,1000);
+    }
+  });
+  $("clap").addEventListener("touchend", e => {
+    stopHold();
+    if (root.classList.contains("armed")) e.preventDefault();
+  });
+  $("clap").addEventListener("touchcancel",stopHold);
+  $("trigger").addEventListener("touchstart",()=>{ triggerPressed = true; });
+  $("trigger").addEventListener("mousedown",()=>{ triggerPressed = true; });
+}
 $("clap").addEventListener("pointerdown", e => {
   if ($("behavior").value !== "hold") return;
   if (!e.isPrimary || e.button !== 0 || busy || root.classList.contains("armed")) return;
@@ -295,6 +313,10 @@ $("trigger").onclick = e => {
   clap();
 };
 document.addEventListener("keydown",e=>{
+  if (e.key==="Escape" && document.querySelector("dialog.fallback[open]")) {
+    closeDialog(document.querySelector("dialog.fallback[open]"));
+    return;
+  }
   if (root.classList.contains("armed")) {
     e.preventDefault();
     if (e.key === "Escape") disarm();
@@ -309,8 +331,21 @@ document.addEventListener("keydown",e=>{
     $("clap").click();
   }
 });
-$("help").onclick = ()=>$("guide").showModal();
-document.querySelectorAll(".close").forEach(b=>b.onclick=()=>b.closest("dialog").close());
+function openDialog(dialog) {
+  if (dialog.showModal) return dialog.showModal();
+  dialog.classList.add("fallback");
+  document.body.classList.add("dialog-open");
+  dialog.setAttribute("open","");
+  dialog.querySelector(".close").focus();
+}
+function closeDialog(dialog) {
+  if (dialog.close) return dialog.close();
+  dialog.removeAttribute("open");
+  document.body.classList.remove("dialog-open");
+  $(dialog.id==="guide" ? "help" : "account").focus();
+}
+$("help").onclick = ()=>openDialog($("guide"));
+document.querySelectorAll(".close").forEach(b=>b.onclick=()=>closeDialog(b.closest("dialog")));
 const nativeFullscreen = () => document.fullscreenElement || document.webkitFullscreenElement;
 function setExpanded(on) {
   document.body.classList.toggle("expanded",on);
@@ -336,7 +371,7 @@ $("expand").onclick=async ()=>{
   try {
     if (document.fullscreenEnabled) await root.requestFullscreen({navigationUI:"hide"});
     else if (document.webkitFullscreenEnabled) await root.webkitRequestFullscreen();
-  } catch {
+  } catch (error) {
     setExpanded(true);
   }
 };
@@ -346,6 +381,7 @@ function route(){
   disarm();
   const pages = {slate:"Sync slate",trim:"Trim clips",settings:"Settings"};
   const id = Object.keys(pages).find(name=>location.hash==="#"+name) || "slate";
+  document.body.classList.toggle("on-slate",id==="slate");
   if (id==="slate" && !labelInitialized) {
     restoreLabel();
     labelInitialized = true;

@@ -115,8 +115,88 @@ class Tests(unittest.TestCase):
             with self.subTest(extra_border=border):
                 self.check_compact_portrait(border)
 
+    def test_compact_landscape(self):
+        path = self.root/'landscape.avi'
+        video = cv2.VideoWriter(str(path),cv2.VideoWriter_fourcc(*'MJPG'),25,(360,240))
+        base = np.full((240,360,3),25,np.uint8)
+        for x,y,text in [(105,55,'2026-12-19'),(205,58,'17:13:59')]:
+            code = cv2.QRCodeEncoder_create().encode(text)
+            base[y:y+66,x:x+50] = cv2.resize(code,(50,66),interpolation=cv2.INTER_AREA)[:,:,None]
+        for i in range(-25,100):
+            frame = base.copy()
+            # The recorder holds the last active frame for one extra frame.
+            value = min(i,74)*256//25%256 if 0<=i<=75 else 0x5A
+            for j in range(8):
+                color = (90,215,245) if value & (128>>j) else (235,125,65)
+                cv2.ellipse(frame,(132+13*j,143+j//3),(5,8),0,0,360,color,-1)
+            if 76<=i<=78:
+                frame[45:180,80:280] = 225 if i<78 else 25
+            video.write(frame)
+        video.release()
+        cues = media.video_cues(path,0,True)
+        self.assertEqual(len(cues),1)
+        self.assertEqual(cues[0]['start'],1)
+        self.assertEqual(cues[0]['time'],'17:13:59')
+        self.assertEqual(media.take_bounds(cues[0],None,'end')[0],4.04)
+        _,meta = media.process(path,'end',False)
+        self.assertEqual(meta['cut'],4.04)
+
     def test_overexposed_portrait(self):
         self.check_compact_portrait(2, washed=True)
+
+    def test_noisy_rotated_slate_without_flash_or_readable_metadata(self):
+        path = self.root/'rotated.avi'
+        writer = cv2.VideoWriter(str(path),cv2.VideoWriter_fourcc(*'MJPG'),25,(320,240))
+        rng = np.random.default_rng(1)
+        base = np.full((140,220,3),24,np.uint8)
+        for x in (35,135):
+            base[20:86,x:x+50] = 235
+            base[26:80,x+6:x+44] = rng.integers(0,2,(54,38,1))*220
+        transform = cv2.getRotationMatrix2D((110,70),123,.72)
+        transform[:,2] += [114,52]
+        for i in range(-25,100):
+            frame = base.copy()
+            value = i*256//25%256 if 0<=i<75 else 0x5A
+            for j in range(8):
+                color = (60,215,245) if value & (128>>j) else (235,125,65)
+                cv2.ellipse(frame,(65+13*j,108),(5,8),0,0,360,color,-1)
+            frame = cv2.warpAffine(frame,transform,(320,240))
+            writer.write(cv2.add(frame,rng.normal(0,10,frame.shape).astype(np.int16),dtype=cv2.CV_8U))
+        writer.release()
+        cues = media.video_cues(path,0,True)
+        self.assertEqual(len(cues),1)
+        self.assertTrue(cues[0]['video_dots'])
+        self.assertAlmostEqual(cues[0]['start'],1,delta=.041)
+        self.assertEqual(cues[0]['duration'],3)
+        self.assertNotIn('date',cues[0])
+        self.assertFalse(media.timed_dots([(i/25,.35) for i in range(75)],0,3))
+
+    def test_flash_without_tracking(self):
+        # No decoded dots, no known QR locations and only part of the black frame.
+        path = self.flash_clip('unreadable')
+        video = cv2.VideoCapture(str(path))
+        for mode in ('partial','plain','cut'):
+            video.set(cv2.CAP_PROP_POS_FRAMES,90)
+            detector = media.FlashSearch(25)
+            found = []
+            for i in range(90,115):
+                _,frame = video.read()
+                if i==99:
+                    before = frame.copy()
+                if i>102:
+                    frame = before.copy()
+                if mode=='plain' and i<100:
+                    frame[:] = 110
+                if i==102:
+                    frame[:,370:] = 125
+                if mode=='cut' and i>102:
+                    frame[:] = 0
+                frame = cv2.rotate(cv2.resize(frame,(320,180)),cv2.ROTATE_90_CLOCKWISE)
+                end = detector.scan(frame,i/25)
+                if end is not None:
+                    found.append(end)
+            self.assertEqual(found,[4.] if mode=='partial' else [])
+        video.release()
 
     def check_compact_portrait(self, border, washed=False):
         path = self.root/'compact.avi'
@@ -199,9 +279,10 @@ class Tests(unittest.TestCase):
     def test_free(self):
         response = self.client.post('/api/trim', files=[self.file])
         self.assertEqual(response.status_code, 200, response.content[:250])
-        self.assertEqual(response.headers['X-FrameBell-Filename'], 'framebell-A-12__Z009.zip')
+        self.assertEqual(response.headers['X-FrameBell-Filename'], 'input-A-12__Z009.zip')
         with zipfile.ZipFile(io.BytesIO(response.content)) as z:
-            meta = json.loads(z.read('metadata.json'))[0]
+            meta = json.loads(z.read('input-A-12__Z009.json'))
+            self.assertEqual(meta['output'],'input-A-12__Z009.flac')
             self.assertEqual(meta['cut'], 3.5)
             self.assertEqual(meta['date'], '2025-01-01')
             self.assertEqual(meta['label'], 'A-12 /Z009')
@@ -226,8 +307,9 @@ class Tests(unittest.TestCase):
                                         data={'embed':'true','edge':'start'})
             response.raise_for_status()
             with zipfile.ZipFile(io.BytesIO(response.content)) as z:
-                self.assertEqual(len(z.namelist()),3)
-                self.assertIn(b'2025-01-01', z.read('clip-2-A-12__Z009.flac'))
+                self.assertEqual(len(z.namelist()),4)
+                self.assertIn(b'2025-01-01', z.read('input-2-A-12__Z009.flac'))
+                self.assertIn('input-2-A-12__Z009.json',z.namelist())
         self.client.post('/api/logout',headers=headers).raise_for_status()
         self.assertEqual(self.client.get('/api/me',headers=headers).status_code,401)
 
@@ -254,6 +336,33 @@ class Tests(unittest.TestCase):
                         self.assertFalse(self.client.get('/api/me', headers=headers).json()['pro'])
                     with patch.object(server, 'SITE', 'https://example.org/'):
                         self.assertFalse(self.client.get('/api/me', headers=headers).json()['pro'])
+
+    def test_media_only(self):
+        response = self.client.post('/api/trim',files=[self.file],data={'media_only':'true'})
+        response.raise_for_status()
+        self.assertEqual(response.headers['X-FrameBell-Filename'],'input-A-12__Z009.flac')
+        self.assertTrue(response.content.startswith(b'fLaC'))
+        with patch.object(server,'pro',return_value=True):
+            response = self.client.post('/api/trim',files=[self.file]*2,data={'media_only':'true'})
+        response.raise_for_status()
+        self.assertTrue(response.headers['content-type'].startswith('multipart/form-data'))
+        self.assertEqual(response.content.count(b'fLaC'),2)
+        self.assertIn(b'filename="input-2-A-12__Z009.flac"', response.content)
+
+    def test_unknown_label(self):
+        path = self.root/'unknown.mp4'
+        self.make_slate(path)
+        files = {'clips':('folder/Scene 12.V1.mov',path.read_bytes())}
+        with patch.object(server,'pro',return_value=True):
+            response = self.client.post('/api/trim',files=files,data={'embed':'true'})
+        response.raise_for_status()
+        with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+            self.assertEqual(set(z.namelist()),{'Scene 12.V1.mp4','Scene 12.V1.json'})
+            self.assertEqual(json.loads(z.read('Scene 12.V1.json'))['label'],'?')
+            out = self.root/'embedded.mp4'
+            out.write_bytes(z.read('Scene 12.V1.mp4'))
+        info = json.loads(media.run('ffprobe','-v','error','-show_format','-of','json',str(out)))
+        self.assertEqual(json.loads(info['format']['tags']['comment'])['label'],'?')
 
     def test_mp4(self):
         path = self.root/'video.input'
@@ -350,11 +459,11 @@ class Tests(unittest.TestCase):
         response.raise_for_status()
         self.assertEqual(response.headers['X-FrameBell-Filename'], 'framebell-split.zip')
         with zipfile.ZipFile(io.BytesIO(response.content)) as z:
-            manifest = json.loads(z.read('metadata.json'))
+            manifest = [json.loads(z.read(name)) for name in z.namelist() if name.endswith('.json')]
             self.assertEqual([m['cut'] for m in manifest],[4,61,68])
             self.assertEqual([m.get('stop') for m in manifest],[58,65,None])
             for i, (m,seconds) in enumerate(zip(manifest,[54,4,2])):
-                self.assertEqual(m['output'],f'clip-1-take-{i+1:03d}-TAKE{i}.flac')
+                self.assertEqual(m['output'],f'long-take-{i+1:03d}-TAKE{i}.flac')
                 clip = self.root/m['output']
                 clip.write_bytes(z.read(m['output']))
                 duration = media.run('ffprobe','-v','error','-show_entries','format=duration',

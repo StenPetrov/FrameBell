@@ -1,6 +1,6 @@
 // Keep the screen awake for one minute after the last user action.
 (() => {
-  if (!navigator.wakeLock?.request) return;
+  if (!navigator.wakeLock || !navigator.wakeLock.request) return;
 
   let deadline = 0;
   let timer, lock;
@@ -10,7 +10,7 @@
   function release() {
     const current = lock;
     lock = null;
-    current?.release().catch(() => {});
+    if (current) current.release().catch(() => {});
   }
 
   async function update() {
@@ -25,7 +25,7 @@
       }, {once:true});
       // The tab may have been hidden or the minute elapsed during the request.
       if (!active()) release();
-    } catch {
+    } catch (error) {
       // Power-saving settings can deny a request. Retry on the next interaction.
     } finally {
       pending = false;

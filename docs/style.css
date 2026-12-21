@@ -10,7 +10,7 @@ nav a,button{font-weight:600;font-size:14px;border:0;border-radius:9px;gap:9px;b
 nav a[aria-current],button:hover,nav a:hover{background:#2c2f35;color:white}
 nav a[aria-current] svg{color:var(--gold)}
 .tools{gap:10px}.tools button{display:grid;padding:10px;color:#c4c8cf}.tools svg{width:23px;height:23px}
-main{width:min(92%,850px);margin:clamp(20px,6vh,80px) auto;text-align:center}
+main{width:92%;max-width:850px;margin:24px auto;margin:clamp(20px,6vh,80px) auto;text-align:center}
 .board,dialog{border:1px solid var(--line);border-radius:24px;background:#17191e;padding:26px 5% 38px;box-shadow:0 20px 55px #0002}
 .bar{justify-content:space-between}
 .bar{font-size:14px;color:#c9ccd2;font-weight:600}
@@ -18,11 +18,17 @@ main{width:min(92%,850px);margin:clamp(20px,6vh,80px) auto;text-align:center}
 #status:before{content:"";height:9px;width:9px;border-radius:50%;background:#55dd9c;box-shadow:0 0 0 4px #55dd9c14}
 .busy #status:before{background:var(--gold)}
 .duration{font:15px monospace}.duration svg{width:18px}
-#slate{width:min(96%,1200px);margin:2vh auto}
+#slate{width:96%;max-width:1200px;margin:2vh auto}
 #slate .board{padding:2vh 3% 1vh}
 #iso{position:relative;display:block;margin-top:9px;font:14px/16px Consolas,monospace;color:#bec3cc}
 .codes{display:grid;grid-template-columns:1fr 12% 1fr;align-items:center;margin:1vh 0 3vh}
 .qr{width:min(38vw,46vh,475px);aspect-ratio:1;background:white;margin:0 auto 1.4vh;border-radius:12px;overflow:hidden}
+/* Keep the QR and bit boxes square on browsers without aspect-ratio. */
+@supports not (aspect-ratio:1/1){
+  .qr{position:relative}
+  .qr::before,#dots i::before{content:"";display:block;padding-top:100%}
+  .qr svg{position:absolute;top:0;left:0}
+}
 .qr svg{display:block;width:100%;height:100%;stroke:none;fill:black}
 small{text-transform:uppercase;font-size:12px;letter-spacing:2px;color:var(--muted);font-weight:600}
 strong{display:block;font:bold min(6vw,6vh,72px) Consolas,monospace;letter-spacing:-.05em;margin-top:3px}
@@ -36,16 +42,16 @@ strong{display:block;font:bold min(6vw,6vh,72px) Consolas,monospace;letter-spaci
 #dots i{width:10%;display:block}
 #labelQR{display:none}
 .playing #labelQR:not(:empty){display:block;width:100%;margin:0 0 85px;border-radius:4px}
-.playing #wave:has(+ #labelQR:not(:empty)){display:none}
+.playing.has-label #wave{display:none}
 .playing #dots i{outline:3px solid white;outline-offset:3px}
 .primary{margin:30px auto 0;justify-content:center;background:var(--gold);color:#141414;width:min(340px,100%);height:68px;border-radius:15px;gap:13px;font-size:24px;font-weight:bold}
 .primary:hover{background:#ffe46d;color:black}.primary svg{width:29px;height:29px}
 .controls{display:flex;align-items:stretch;justify-content:center;gap:12px;margin-top:2vh}
 #clap{margin:0;width:min(45%,340px);touch-action:manipulation;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
-#trigger{position:fixed;inset:0;z-index:10;width:100%;height:100%;background:transparent;touch-action:manipulation}
+#trigger{position:fixed;top:0;right:0;bottom:0;left:0;z-index:10;width:100%;height:100%;background:transparent;touch-action:manipulation}
 :root.armed{background:#e1bf39;background:color-mix(in srgb-linear,var(--gold) 75%,black);color:#141414}
 .armed #slate .board{background:transparent;border-color:transparent;box-shadow:none}
-.armed :is(.bar,#iso,.hint,.tools button,.brand svg,.codes small,#wave){color:#141414}
+.armed .bar,.armed #iso,.armed .hint,.armed .tools button,.armed .brand svg,.armed .codes small,.armed #wave{color:#141414}
 .armed #status:before{background:#141414}
 .armed #clap{outline:2px solid #141414}
 #settings select{
@@ -58,23 +64,29 @@ strong{display:block;font:bold min(6vw,6vh,72px) Consolas,monospace;letter-spaci
 #settings select:disabled{opacity:.65;cursor:default}
 .counting #clap{opacity:1;background:linear-gradient(to right,var(--gold) var(--progress,0%),#ad9955 var(--progress,0%))}
 .counting #iso::after{content:"";position:absolute;left:0;right:0;bottom:calc(-1vh - 1px);height:3px;pointer-events:none;background:linear-gradient(to right,var(--gold) var(--progress,0%),var(--page-bg) var(--progress,0%))}
-.expanded:has(#slate:not([hidden])) header{height:0;padding:0;border:0}
-.expanded:has(#slate:not([hidden])) header :is(.brand,nav,#help){display:none}
-.expanded:has(#slate:not([hidden])) #expand{position:fixed;top:6px;right:6px;z-index:3;border-radius:50%;background:#22252b}
+.expanded.on-slate header{height:0;padding:0;border:0}
+.expanded.on-slate .brand,.expanded.on-slate nav,.expanded.on-slate #help{display:none}
+.expanded.on-slate #expand{position:fixed;top:6px;right:6px;z-index:3;border-radius:50%;background:#22252b}
 .expanded #slate .duration,.expanded .hint{display:none}
-#label{width:min(50%,260px);min-width:0;padding:0 4px;border:1px solid #49505b;border-radius:14px;background:#17191e;font:bold clamp(18px,4vw,28px) Consolas,monospace;text-align:center;cursor:text}
+#label{width:min(50%,260px);min-width:0;padding:0 4px;border:1px solid #49505b;border-radius:14px;background:#17191e;font:bold 24px Arial;font:bold clamp(18px,4vw,28px) Consolas,monospace;text-align:center;cursor:text}
 #label::placeholder{font:normal 15px Arial;color:#b2b6bf}
+#label.advanced{animation:advance 600ms 2}
+@keyframes advance{from{background:#ffda42;color:#141414}to{background:#17191e;color:#fff}}
 #label:focus{outline:2px solid var(--gold)}
 button:disabled{opacity:.6;cursor:wait}
 .hint{color:var(--muted);font-size:14px;margin:20px 0}
 kbd{font:13px Arial;border:1px solid #383b43;border-radius:5px;background:#1d2025;padding:3px 8px;margin:0 3px}
 dialog,#trim{text-align:left;line-height:1.55}
-dialog{width:min(92%,470px);padding:30px}dialog::backdrop{background:#000b}
+dialog:not([open]){display:none}
+.dialog-open{overflow:hidden}
+.dialog-open header,.dialog-open main{pointer-events:none}
+dialog.fallback[open]{display:block;position:fixed;z-index:200;left:50%;top:50%;transform:translate(-50%,-50%);margin:0;max-height:85vh;overflow:auto;-webkit-overflow-scrolling:touch;box-shadow:0 0 0 150vmax rgba(0,0,0,.75);color:inherit}
+dialog{width:92%;max-width:470px;padding:30px}dialog::backdrop{background:#000b}
 .close{float:right;font-size:24px;padding:0 8px}
 h1{font-size:26px;letter-spacing:-1px;margin:0;color:white}h2{font-size:18px}
 p,.drop span{color:#b9bec8}
 .drop{flex-direction:column;gap:12px;padding:45px 14px;border:2px dashed #414651;border-radius:14px;position:relative;text-align:center;overflow-wrap:anywhere}
-.drop svg{color:var(--gold);width:32px;height:32px}.drop input{position:absolute;inset:0;width:100%;opacity:0}.drop:focus-within{outline:2px solid}
+.drop svg{color:var(--gold);width:32px;height:32px}.drop input{position:absolute;top:0;right:0;bottom:0;left:0;width:100%;opacity:0}.drop:focus-within{outline:2px solid}
 label{margin-right:12px}input{accent-color:var(--gold)}
 form input{width:100%;padding:12px;margin-bottom:10px}
 #results a,#account,dialog button:not(.close){display:inline-block;color:var(--gold);background:#323336;padding:9px 14px;margin:4px}
@@ -86,7 +98,7 @@ form input{width:100%;padding:12px;margin-bottom:10px}
 #results:not(:empty){padding-top:16px}
 
 [hidden]{display:none!important}
-#endFlash{position:fixed;inset:0;z-index:100;background:white;animation:endFlash 100ms steps(1,end) forwards}
+#endFlash{position:fixed;top:0;right:0;bottom:0;left:0;z-index:100;background:white;animation:endFlash 100ms steps(1,end) forwards}
 @keyframes endFlash{50%,100%{background:black}}
 @media(max-height:1080px){
   header{height:60px}
@@ -107,7 +119,7 @@ form input{width:100%;padding:12px;margin-bottom:10px}
   .expanded #slate .bar{min-height:38px}
   #slate{position:relative}
   .playing #labelQR:not(:empty){position:absolute;bottom:0;right:16%;width:50px;margin:0;z-index:1}
-  .playing:has(#labelQR:not(:empty)) #clap{visibility:hidden}
+  .playing.has-label #clap{visibility:hidden}
   header{height:52px;padding:0 2%}
   .brand{font-size:0;gap:0}
   .tools{gap:0}
@@ -131,7 +143,7 @@ form input{width:100%;padding:12px;margin-bottom:10px}
   .counting #iso::after{bottom:-3px}
   .codes{position:relative}
   .playing #labelQR:not(:empty){position:absolute;top:0;right:0;width:min(22vw,calc(50vw - 19.5svh + 32px));margin:0}
-  :root:not(.minimal) .playing:has(#labelQR:not(:empty)) #clap{visibility:visible}
+  :root:not(.minimal) .playing.has-label #clap{visibility:visible}
   header{height:52px}
   #wave,.codes small,.hint,#slate .duration{display:none}
   #slate{margin:1svh auto}
@@ -145,7 +157,7 @@ form input{width:100%;padding:12px;margin-bottom:10px}
 /* On short screens place the button in the gap between the codes. */
 @media(max-height:550px) and (orientation:landscape){
   .playing #labelQR:not(:empty){top:18svh;right:50%;transform:translateX(50%);width:min(18vw,39svh)}
-  .playing:has(#labelQR:not(:empty)) .controls{visibility:hidden}
+  .playing.has-label .controls{visibility:hidden}
   header{height:44px}
   #slate{position:relative;margin:1svh auto}
   #slate .bar{position:absolute;top:3svh;left:50%;transform:translateX(-50%);white-space:nowrap}
@@ -164,7 +176,7 @@ form input{width:100%;padding:12px;margin-bottom:10px}
   .expanded #slate .bar{min-height:0;top:7svh}
   .expanded .controls{top:17svh}
   .expanded .qr{width:min(38vw,calc(71svh - 26px))}
-  .expanded:has(#slate:not([hidden])) #expand{top:auto;bottom:4px}
+  .expanded.on-slate #expand{top:auto;bottom:4px}
 }
 @media(max-height:255px) and (orientation:landscape){
   .controls{top:10svh;gap:3px}
@@ -180,22 +192,22 @@ form input{width:100%;padding:12px;margin-bottom:10px}
   #trim .primary{margin-top:12px}
 }
 
-.minimal:has(#slate:not([hidden])) header,.minimal .controls,.minimal .hint{visibility:hidden}
+.minimal .on-slate header,.minimal .controls,.minimal .hint{visibility:hidden}
 #settings{max-width:680px;text-align:left;margin:clamp(16px,4vh,42px) auto}
-#settings .board{padding:clamp(18px,4vw,34px)}
-#settings h2{color:var(--gold);font-size:15px;margin:26px 0 4px}
+#settings .board{padding:22px;padding:clamp(18px,4vw,34px)}
+.downloads{grid-column:1/-1}#settings h2{color:var(--gold);font-size:15px;margin:26px 0 4px}
 #settings label{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;padding:12px 0;border-top:1px solid var(--line);font-weight:600}
 #settings small,#settings p{display:block;color:#b9bec8;font:14px/1.45 Arial;margin:5px 0 0;max-width:395px}
 #settings #behaviorHint{margin:0 0 16px}
 #settings select{border-radius:10px;padding:0 36px 0 12px;text-align:left}
 #settings small{text-transform:none;letter-spacing:normal}
-#flash{appearance:none;flex:none;width:48px;height:28px;border-radius:20px;background:#545861;padding:4px;margin:0}
-#flash:before{content:"";display:block;width:20px;height:20px;background:white;border-radius:50%}
-#flash:checked{background:var(--gold)}
-#flash:checked:before{transform:translateX(20px);background:#17191e}
+#settings [role="switch"]{-webkit-appearance:none;appearance:none;flex:none;width:48px;height:28px;border-radius:20px;background:#545861;padding:4px;margin:0}
+#settings [role="switch"]:before{content:"";display:block;width:20px;height:20px;background:white;border-radius:50%}
+#settings [role="switch"]:checked{background:var(--gold)}
+#settings [role="switch"]:checked:before{transform:translateX(20px);background:#17191e}
 @media(max-width:960px){nav a{padding:9px 12px}.brand{font-size:0;gap:0}}
 @media(max-width:520px){nav svg{display:none}nav a{padding:9px 8px;font-size:13px}.brand{display:none}}
-@media(max-width:380px){nav a{padding:9px 6px}.tools{gap:0}.tools button{padding:5px}#settings label:has(#behavior){align-items:stretch;flex-direction:column}}
+@media(max-width:380px){nav a{padding:9px 6px}.tools{gap:0}.tools button{padding:5px}#settings label.behavior{align-items:stretch;flex-direction:column}}
 
 @media(min-width:700px) and (max-height:550px){
   #settings{max-width:920px;width:96%;margin:10px auto}
@@ -204,4 +216,27 @@ form input{width:100%;padding:12px;margin-bottom:10px}
   #settings h2{margin-top:12px}
   #settings label{padding:7px 0}
   #settings #behaviorHint{margin-bottom:8px}
+}
+
+/* Older iPad Safari has vh but no small viewport units or flex gaps. */
+@supports not (height:1svh){
+  nav a svg,.primary svg,#status:before{margin-right:6px}
+  .controls>*+*{margin-left:10px;margin-right:0}
+  #label{font-size:22px}
+  #settings .board{padding:18px}
+  @media(max-height:700px),(max-width:760px){
+    #slate{margin:1vh auto}
+    .qr{width:46vw;max-width:calc(65vh - 165px)}
+    .codes{margin-bottom:2vh}
+    #dots{max-width:94vw}
+  }
+  @media(max-height:550px) and (orientation:landscape){
+    .codes{grid-column-gap:18vw}
+    .qr{width:38vw;max-width:calc(71vh - 70px)}
+    #slate .bar{top:3vh}
+    .controls{top:12vh;--control-height:11vh}
+    .controls>*+*{margin:6px 0 0}
+    .playing #labelQR:not(:empty){top:18vh;width:18vw;max-width:39vh}
+    #dots{max-width:130vh}
+  }
 }

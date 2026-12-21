@@ -2,22 +2,23 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
 import tempfile
 import time
 import zipfile
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import cv2
 import stripe
 from fastapi import Depends, FastAPI, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -172,10 +173,34 @@ def checkout(user=Depends(account)):
         return {'url': session.url}
 
 
+def download_stem(filename, index):
+    # Use the client name only for display, never as a temporary path.
+    leaf = (filename or '').replace('\\','/').split('/')[-1]
+    stem = re.sub(r'[<>:"|?*\x00-\x1f\x7f]', '_', Path(leaf).stem)
+    stem = stem.encode('utf8')[:180].decode('utf8','ignore').strip(' .') or f'clip-{index}'
+    if re.fullmatch(r'(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?',stem):
+        stem = '_'+stem
+    return stem
+
+
+def media_parts(outputs, boundary):
+    # Browsers parse the parts as Files for individual download links.
+    for path, name in outputs:
+        kind = 'video/mp4' if path.suffix=='.mp4' else 'audio/flac'
+        yield (f'--{boundary}\r\nContent-Disposition: form-data; name="clips"; filename="{name}"\r\n'
+               f'Content-Type: {kind}\r\n\r\n').encode()
+        with path.open('rb') as stream:
+            while block := stream.read(1024*1024):
+                yield block
+        yield b'\r\n'
+    yield f'--{boundary}--\r\n'.encode()
+
+
 @app.post('/api/trim')
 def trim(clips: list[UploadFile], edge: Literal['start', 'end'] = Form('end'),
-         embed: bool = Form(False), split: bool = Form(False), user=Depends(account)):
-    """Return a ZIP with numbered MP4 or FLAC files and metadata.json."""
+         embed: bool = Form(False), split: bool = Form(False), media_only: bool = Form(False),
+         user=Depends(account)):
+    """Return paired media and JSON files in a ZIP, or the media alone."""
     if len(clips) > 10:
         raise HTTPException(413, 'Maximum 10 clips.')
     if (len(clips) > 1 or embed or split) and not pro(user):
@@ -184,10 +209,12 @@ def trim(clips: list[UploadFile], edge: Literal['start', 'end'] = Form('end'),
     root = Path(temp.name)
     archive = root / 'framebell.zip'
     total = 0
-    manifest = []
+    outputs = []
+    used = set()
     try:
-        with zipfile.ZipFile(archive, 'w') as bundle:
+        with (nullcontext() if media_only else zipfile.ZipFile(archive, 'w')) as bundle:
             for index, clip in enumerate(clips, 1):
+                base = download_stem(clip.filename, index)
                 path = root / f'clip-{index}.input'
                 with path.open('wb') as dest:
                     while block := clip.file.read(1024*1024):
@@ -197,20 +224,38 @@ def trim(clips: list[UploadFile], edge: Literal['start', 'end'] = Form('end'),
                         dest.write(block)
                 try:
                     for output, meta in process_segments(path, edge, embed, split):
-                        manifest.append(dict(input=clip.filename, output=output.name, **meta))
-                        bundle.write(output, output.name)
-                        output.unlink()
+                        take = f"-take-{meta['take']:03d}" if split else ''
+                        suffix = take + (label_suffix(meta['label']) if meta['label']!='?' else '')
+                        stem = base+suffix
+                        number = 1
+                        while stem.casefold() in used:
+                            number += 1
+                            stem = f'{base}-{number}{suffix}'
+                        used.add(stem.casefold())
+                        name = stem+output.suffix
+                        outputs.append((output,name))
+                        if bundle is not None:
+                            bundle.write(output, name)
+                            record = dict(input=clip.filename, output=name, **meta)
+                            bundle.writestr(stem+'.json', json.dumps(record,indent=2))
+                            output.unlink()
                 except ValueError as exc:
                     raise HTTPException(422, f'Clip {index} · {exc}')
                 except (subprocess.SubprocessError, cv2.error):
                     raise HTTPException(422, f'Clip {index} · Unsupported media or processing timeout.')
                 path.unlink()
-            bundle.writestr('metadata.json', json.dumps(manifest, indent=2))
-        labels = {item.get('label') for item in manifest}
-        suffix = label_suffix(labels.pop()) if len(labels) == 1 else ''
-        filename = ('framebell-split' if split else 'framebell') + suffix + '.zip'
-        return FileResponse(archive, filename=filename, headers={'X-FrameBell-Filename': filename},
-                            background=BackgroundTask(temp.cleanup))
+        cleanup = BackgroundTask(temp.cleanup)
+        if media_only and len(outputs)>1:
+            boundary = secrets.token_hex(24)
+            return StreamingResponse(media_parts(outputs,boundary),background=cleanup,
+                                     media_type=f'multipart/form-data; boundary={boundary}')
+        if media_only:
+            result, filename = outputs[0]
+        else:
+            result = archive
+            filename = (Path(outputs[0][1]).stem if len(outputs)==1 else 'framebell-split' if split else 'framebell')+'.zip'
+        return FileResponse(result, filename=filename, headers={'X-FrameBell-Filename': quote(filename)},
+                            background=cleanup)
     except BaseException:
         temp.cleanup()
         raise

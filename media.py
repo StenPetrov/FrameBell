@@ -2,6 +2,7 @@
 import json
 import re
 import subprocess
+from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -222,19 +223,113 @@ def bright_row(frame, x, y, w, h):
     return None
 
 
+def landscape_row(left, right):
+    """Project the landscape dot row along the line joining the QR bottoms."""
+    x,y,w,h = left
+    a,b,u,v = right
+    gap = a+u/2-x-w/2
+    pitch = .13*(w+u)
+    # Follow the screen's tilt down from the midpoint of the two panels.
+    slope = (b+v-y-h)/gap
+    dx = (np.arange(8)-3.5)*pitch
+    xs = np.int32(x+w/2+gap/2+dx-slope*(h+v)/2)
+    ys = np.int32((y+h+b+v)/2+.33*(h+v)/2+slope*dx)
+    return xs,ys
+
+
+def oriented_row(frame, panels):
+    """Use the panel pair as a local coordinate system, independent of roll."""
+    positions = (np.arange(8)-3.5)[:,None]
+    for i,(p,area,c) in enumerate(panels):
+        for q,size,d in panels[:i]:
+            if not .57 < area/size < 1.75:
+                continue
+            distance = np.linalg.norm(q-p)
+            if not 0.85 < distance/np.sqrt(area) < 3.4:
+                continue
+            axis = (q-p)/distance
+            normal = np.array([-axis[1],axis[0]])
+            spans = [np.ptp(contour[:,0,:] @ np.column_stack((axis,normal)),axis=0)
+                     for contour in (c,d)]
+            along,across = np.mean(spans,axis=0)
+            ratio = distance/along
+            for sign in (1,-1):
+                if 1.38<ratio<3.2:
+                    # Side by side. The row is below the midpoint of the codes.
+                    center = (p+q)/2 + sign*normal*.83*across
+                    step = sign*axis*.26*along
+                elif .95<ratio<=1.38:
+                    # Stacked. Continue along the column past the second code.
+                    center = (p+q)/2 + sign*axis*(distance/2+.90*along)
+                    step = -sign*normal*.255*across
+                else:
+                    continue
+                # Search adjacent rows and pitches to allow for perspective,
+                # quantization and text merging into a tiny QR border.
+                pitch = np.linalg.norm(step)
+                down = np.array([-step[1],step[0]])
+                offsets = np.array([0,-.35,.35,-.7,.7,-1,1])[:,None,None,None]
+                widths = np.array([1.,.92,1.08])[None,:,None,None]
+                points = np.rint(center+positions*step*widths+offsets*down).astype(int).reshape(-1,8,2)
+                valid = ((points>=1)&(points<np.array(frame.shape[1::-1])-1)).all(axis=(1,2))
+                points = points[valid]
+                if not len(points):
+                    continue
+                colors = frame[points[:,:,1],points[:,:,0]].astype(float)
+                contrast = colors[:,:,2]-colors[:,:,0]
+                good = (abs(contrast)>30)&(colors.max(axis=2)>125)&(colors[:,:,1]>55)
+                if good.sum(axis=1).max()<7:
+                    continue
+                best = (good*np.minimum(abs(contrast),100)).sum(axis=1).argmax()
+                if pitch>=6:
+                    colors = np.array([frame[y-1:y+2,x-1:x+2].mean((0,1)) for x,y in points[best]])
+                else:
+                    colors = colors[best]
+                contrast = colors[:,2]-colors[:,0]
+                if np.count_nonzero(abs(contrast)>22)>=7:
+                    return int(np.packbits(contrast>0)[0]), (c,d) if sign==1 else (d,c)
+    return None, ()
+
+
 def compact_slate(frame):
-    """Use stacked portrait QR panels as anchors when dot outlines blur together."""
+    """Use paired QR panels as anchors when dot outlines blur together."""
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     mask = cv2.threshold(gray, 168, 255, cv2.THRESH_BINARY)[1]
-    panels = []
+    panels, rotated = [], []
     for contour in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
         x,y,w,h = cv2.boundingRect(contour)
+        if min(w,h)>=12 and .4<w/h<2.5 and len(rotated)<20:
+            area = cv2.contourArea(contour)
+            center,(a,b),_ = cv2.minAreaRect(contour)
+            if (min(a,b)>=11 and min(a,b)>.45*max(a,b) and area>.58*a*b
+                    and gray[y+h//4:y+h-h//4,x+w//4:x+w-w//4].std()>16):
+                if area<1100 and area<.84*a*b:
+                    # Disconnect thin strokes adjoining the panel's quiet zone.
+                    filled = cv2.drawContours(np.zeros((h,w),np.uint8),[contour],0,255,-1,offset=(-x,-y))
+                    opened = cv2.morphologyEx(filled,cv2.MORPH_OPEN,np.ones((5,5),np.uint8),borderType=cv2.BORDER_CONSTANT,borderValue=0)
+                    parts = cv2.findContours(opened,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE,offset=(x,y))[0]
+                    if not parts:
+                        continue
+                    part = max(parts,key=cv2.contourArea)
+                    center = cv2.minAreaRect(part)[0]
+                    rotated.append((np.array(center),cv2.contourArea(part),part))
+                else:
+                    rotated.append((np.array(center),area,contour))
         if 28 <= w <= 110 and .6 < w/h < 1.2 and cv2.contourArea(contour) > .68*w*h:
             panels.append((x,y,w,h,contour))
             if len(panels) > 40:
                 return None, ()
     for x,y,w,h,bottom in panels:
         for a,b,u,v,top in panels:
+            if 1.35*w < a-x < 2.8*w and abs(y-b)<.22*h and .75<u/w<1.3 and .8<v/h<1.2:
+                xs,ys = landscape_row((x,y,w,h),(a,b,u,v))
+                if xs.min()<2 or ys.min()<2 or xs.max()+2>=gray.shape[1] or ys.max()+2>=gray.shape[0]:
+                    continue
+                colors = np.array([frame[j-2:j+3,i-2:i+3].mean((0,1)) for i,j in zip(xs,ys)])
+                contrast = colors[:,2]-colors[:,0]
+                if np.count_nonzero((abs(contrast)>30) & (colors.max(axis=1)>140) & (colors[:,1]>65)) >= 7:
+                    return int(np.packbits(contrast>0)[0]), (bottom,top)
+                continue
             if not (abs(a-x)<.2*w and 1.05*h<y-b<1.45*h and .75<u/w<1.2 and .8<v/h<1.2):
                 continue
             # Project the column's tilt to the bit row. Sample the interiors,
@@ -251,7 +346,7 @@ def compact_slate(frame):
             value = bright_row(frame,a,b,u,v)
             if value is not None:
                 return value, (top,bottom)
-    return None, ()
+    return oriented_row(frame,rotated)
 
 
 # Version 1 has 21 modules plus four quiet modules on each side. Align
@@ -263,7 +358,7 @@ _MARKS = [cv2.GaussianBlur(cv2.resize(_FINDER, (n,n), interpolation=cv2.INTER_NE
                            (15,15), 3) for n in (53,56,59)]
 
 
-def compact_code(gray, contour):
+def compact_code(gray, contour, rotate=False):
     box = cv2.approxPolyDP(contour, .04*cv2.arcLength(contour, True), True)
     if len(box) != 4:
         return ''
@@ -274,8 +369,13 @@ def compact_code(gray, contour):
     tile = cv2.warpPerspective(gray, cv2.getPerspectiveTransform(points,target), (232,232))
     # Older and desktop slates have four quiet modules. Mobile slates
     # use two, so restore the missing border before fitting the finders.
-    return decode_tile(tile) or decode_tile(cv2.copyMakeBorder(
-        cv2.resize(tile,(200,200)),16,16,16,16,cv2.BORDER_CONSTANT,value=255))
+    for _ in range(4 if rotate else 1):
+        text = decode_tile(tile) or decode_tile(cv2.copyMakeBorder(
+            cv2.resize(tile,(200,200)),16,16,16,16,cv2.BORDER_CONSTANT,value=255))
+        if text:
+            return text
+        tile = cv2.rotate(tile,cv2.ROTATE_90_CLOCKWISE)
+    return ''
 
 
 def decode_tile(tile):
@@ -350,7 +450,7 @@ def read_codes(frame, panels=(), *, compact_only=False, partial=None):
     codes = set() if compact_only else slate_codes(frame)
     if panels:
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        codes.update(compact_code(gray, panel) for panel in panels)
+        codes.update(compact_code(gray, panel, rotate=not compact_only) for panel in panels)
     stamp = label = millis = None
     if codes:
         date = next((v for v in codes if re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', v)), None)
@@ -386,7 +486,11 @@ def flash_regions(frame, rows, panels):
     if panels:
         boxes = [cv2.boundingRect(c) for c in panels]
         x,y,w,h = boxes[-1]
-        rows = [(x-w//4, y+round(1.4*h), round(1.5*w), max(4,h//6))]
+        if x-boxes[0][0] > w:
+            xs,ys = landscape_row(*boxes)
+            rows = [(int(xs[0]),int(ys.mean()),int(xs[-1]-xs[0]),max(4,h//6))]
+        else:
+            rows = [(x-w//4, y+round(1.4*h), round(1.5*w), max(4,h//6))]
     elif rows:
         gray = cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
         mask = cv2.threshold(gray,168,255,cv2.THRESH_BINARY)[1]
@@ -410,6 +514,113 @@ def flash_regions(frame, rows, panels):
             codes.append(region)
             if len(codes)==2:
                 return codes + [(slice(cy-d//3,cy+d//3),slice(left,left+span))]
+
+
+def slate_pattern(image, mask):
+    """Look for QR-like texture and dot colors without assuming a viewing angle."""
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    area = cv2.countNonZero(mask)
+    light = cv2.bitwise_and(cv2.inRange(gray,135,255), mask)
+    panels = []
+    for c in cv2.findContours(light,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)[0]:
+        size = cv2.contourArea(c)
+        if not .012*area < size < .45*area:
+            continue
+        (cx,cy), (w,h), _ = cv2.minAreaRect(c)
+        # A single moving QR can look like a flash. Its crop usually
+        # contains only fragments of the original panels at its edges.
+        if min(cx,cy,mask.shape[1]-cx,mask.shape[0]-cy)<.42*min(w,h):
+            continue
+        if min(w,h)<6 or min(w,h)<.4*max(w,h) or size<.45*w*h:
+            continue
+        # The quiet border encloses a mixture of light and dark modules.
+        inside = cv2.drawContours(np.zeros_like(gray),[c],0,255,-1)
+        if cv2.meanStdDev(gray,mask=inside)[1][0,0]>22:
+            panels.append(size)
+    hsv = cv2.cvtColor(image,cv2.COLOR_BGR2HSV)
+    blue = cv2.inRange(hsv,(88,55,95),(135,255,255))
+    yellow = cv2.inRange(hsv,(12,50,115),(44,255,255))
+    colors = [cv2.countNonZero(cv2.bitwise_and(mask,m))/area for m in (blue,yellow)]
+    # A smaller label code may be the only surviving companion panel.
+    pair = any(.24<a/b<4.2 for i,a in enumerate(panels) for b in panels[:i])
+    return (pair and .001<max(colors)<.30) or (
+        bool(panels) and min(colors)>.003 and sum(colors)<.25 and cv2.mean(gray,mask)[0]<120)
+
+
+class FlashSearch:
+    """Locate the screen from its short white pulse, even without a dot track."""
+    def __init__(self,fps):
+        self.period = 1/max(1,fps)
+        self.frames = deque(maxlen=48)
+        self.pending = None
+        self.samples = []
+
+    def scan(self, frame, sec):
+        if max(frame.shape[:2])>640:
+            scale = 640/max(frame.shape[:2])
+            frame = cv2.resize(frame,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA)
+        gray = cv2.GaussianBlur(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),(3,3),0)
+        if self.frames and self.frames[-1][1].shape!=gray.shape:
+            self.frames.clear()
+            self.pending = None
+        while self.frames and sec-self.frames[0][0]>.35:
+            self.frames.popleft()
+        self.frames.append((sec,gray,frame))
+        if self.pending:
+            end,box,mask,baseline,low = self.pending
+            current = cv2.mean(gray[box],mask)[0]
+            if sec-end>.16+self.period:
+                self.pending = None
+            elif current<low:
+                self.pending = (end,box,mask,baseline,current)
+                return None
+            elif (current>max(low+18,baseline*.75)
+                  and cv2.meanStdDev(gray[box],mask=mask)[1][0,0]>35):
+                self.pending = None
+                return end
+            else:
+                return None
+        if len(self.frames)<4 or sec<min(REPEATS):
+            return None
+        _,white,_ = self.frames[-2]
+        # A rolling shutter may show part of the slate again during black.
+        drop = cv2.inRange(cv2.subtract(white,gray),95,255)
+        if cv2.countNonZero(drop)<150:
+            return None
+        bright = cv2.inRange(white,160,255)
+        for c in sorted(cv2.findContours(bright,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)[0],
+                        key=cv2.contourArea,reverse=True)[:12]:
+            area = cv2.contourArea(c)
+            if area<250:
+                break
+            _,(w,h),_ = cv2.minAreaRect(c)
+            if min(w,h)<10 or min(w,h)<.24*max(w,h) or area<.55*w*h:
+                continue
+            x,y,w,h = cv2.boundingRect(c)
+            box = np.s_[y:y+h,x:x+w]
+            mask = cv2.drawContours(np.zeros((h,w),np.uint8),[c],0,255,-1,offset=(-x,-y))
+            if cv2.mean(drop[box],mask)[0]<115 or cv2.mean(gray[box],mask)[0]>110:
+                continue
+            high = cv2.mean(white[box],mask)[0]
+            end = self.frames[-2][0]
+            for t,earlier,_ in reversed(list(self.frames)[:-2]):
+                if cv2.mean(earlier[box],mask)[0]<high-32:
+                    break
+                end = t
+            if abs(sec-end-.05) > self.period+.02:
+                continue
+            # Require a persistent slate in the same place before the pulse.
+            evidence = []
+            for t,earlier,source in reversed(self.frames):
+                if t>end-.05 or (evidence and evidence[-1][0]-t<.055):
+                    continue
+                level = cv2.mean(earlier[box],mask)[0]
+                if high-level>45 and slate_pattern(source[box],mask):
+                    evidence.append((t,source[box]))
+                    if len(evidence)==2:
+                        self.samples = evidence
+                        self.pending = (end,box,mask,level,cv2.mean(gray[box],mask)[0])
+                        return None
 
 
 class EndFlash:
@@ -461,11 +672,11 @@ class EndFlash:
                      if t>=first and 'duration' in p),default)
 
     def marker(self, end, offset, observations):
-        first = observations[0][0] if observations else self.since
+        first = observations[0][0] if observations else getattr(self,'since',end-3)
         inferred = next((d for d in REPEATS if abs(end-first-d)<.25),3)
         duration = self.duration(end-max(REPEATS),inferred)
         start = max(0.,end-duration)
-        item = dict(start=round(start+offset,6), method='video', video_flash=True,duration=duration)
+        item = dict(start=round(start+offset,6), method='video', duration=duration)
         # Keep independently decoded fields. Never invent a missing date or time.
         for sec,fields in self.readings:
             if sec < start:
@@ -478,6 +689,14 @@ class EndFlash:
         return item
 
 
+def timed_dots(observations, start, duration):
+    """Accept missing QR data only with a sustained, phase-locked binary clock."""
+    inliers = [(t,v) for t,v in observations if abs((t-start-v+.5)%1-.5)<.055]
+    return (len(inliers)>=max(12,.65*len(observations))
+            and inliers[-1][0]-inliers[0][0]>=duration-.45
+            and len({int(v*8) for _,v in inliers})>=7)
+
+
 def video_cues(path, offset, split):
     video = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
     observations, stamps, results = [], [], []
@@ -486,6 +705,7 @@ def video_cues(path, offset, split):
     track_until = 0
     fps = video.get(cv2.CAP_PROP_FPS)
     flash = EndFlash(fps)
+    search = FlashSearch(fps)
     pending = None
     countdown = Countdown() if split else None
     try:
@@ -493,11 +713,17 @@ def video_cues(path, offset, split):
             sec = video.get(cv2.CAP_PROP_POS_MSEC)/1000
             if not split and sec > SCAN:
                 break
-            if sec < skip_until:
+            ok, frame = video.retrieve()
+            if not ok:
+                continue
+            # Sample every frame for the 50 ms pulse, including frames that
+            # the more expensive QR and dot detectors would normally skip.
+            pulse = search.scan(frame,sec)
+            if sec < skip_until and pulse is None:
                 continue
             # If the duration QR is unreadable, wait for the moving dots
             # to stop before committing to a shorter duration.
-            if pending and sec-observations[-1][0] > .2:
+            if pending and pulse is None and sec-observations[-1][0] > .2:
                 results.append(pending)
                 pending = None
                 if not split:
@@ -507,14 +733,21 @@ def video_cues(path, offset, split):
                 stamps.clear()
                 label = millis = None
                 next_read = 0
-            ok, frame = video.retrieve()
-            if not ok:
-                continue
             if frame.shape[1] > 960:
                 frame = cv2.resize(frame, (960, round(960*frame.shape[0]/frame.shape[1])))
-            end = flash.transition(frame, sec)
+            end = pulse or flash.transition(frame, sec)
             if end is not None:
+                if results and end+offset-results[-1]['start'] < results[-1]['duration']+.35:
+                    results[-1].update(video_flash=True,video_end=round(end+offset,6))
+                    search = FlashSearch(fps)
+                    continue
+                if pulse and not pending:
+                    # Revisit the localized slate for any readable fields.
+                    # Success here is independent of the timing decision.
+                    for t,crop in reversed(search.samples):
+                        flash.record(crop,(),t)
                 item = pending or flash.marker(end,offset,observations)
+                item.update(video_flash=True, video_end=round(end+offset,6))
                 pending = None
                 if countdown and countdown.precedes(end-item['duration']):
                     item['countdown_start'] = round(max(0., countdown.transition+offset), 6)
@@ -522,6 +755,7 @@ def video_cues(path, offset, split):
                 if not split:
                     break
                 flash = EndFlash(fps)
+                search = FlashSearch(fps)
                 observations.clear()
                 stamps.clear()
                 label = millis = None
@@ -540,7 +774,7 @@ def video_cues(path, offset, split):
             if bits is None or (panels and bits == 0x5A):
                 if flash.last == sec and sec >= flash.next_read:
                     flash.record(frame, panels, sec)
-                if panels:  # Idle portrait slate. Watch for the first active frame.
+                if panels:  # Idle slate. Watch for the first active frame.
                     continue
                 if sec >= track_until and (countdown is None or countdown.last_idle != sec):
                     skip_until = sec+.08
@@ -556,7 +790,8 @@ def video_cues(path, offset, split):
             # frames. Retry just the two small panels between full-frame scans.
             first = observations[0][0]
             retry_clock = not stamps or (stamps[0][0]-first >= 1 and stamps[-1][1] == stamps[0][1])
-            if sec >= next_read or (panels and retry_clock):
+            retry_panels = panels and min(cv2.boundingRect(c)[2] for c in panels)>=36
+            if sec >= next_read or (retry_panels and retry_clock):
                 if sec < next_read:
                     stamp, text, ms = flash.record(frame, panels, sec, compact_only=True)
                 else:
@@ -579,19 +814,31 @@ def video_cues(path, offset, split):
                 continue
             offsets = [s-v-round(s-v-first) for s,v in observations]
             start = float(np.median(offsets))
-            if stamps and np.median(abs(np.array(offsets)-start)) < .055:
+            if (stamps and np.median(abs(np.array(offsets)-start)) < .055) or (
+                    not stamps and timed_dots(observations,start,duration)):
                 if panels and abs(first-start) < .5/max(1,fps):
                     start = first
                 # Old slates froze the clock. New ones advance through second
                 # and day boundaries. A label QR supplies the onset fraction.
-                stamp = stamps[0][1]
-                if millis is not None and stamps[-1][1] != stamp:
+                stamp = stamps[0][1] if stamps else None
+                if stamp and millis is not None and stamps[-1][1] != stamp:
                     estimates = [dt-timedelta(seconds=int(max(0, s-start+millis/1000)))
                                  for s,dt in stamps]
                     stamp = max(estimates, key=estimates.count)
-                elif stamps[-1][1] != stamp:
+                elif stamp and stamps[-1][1] != stamp:
                     stamp -= timedelta(seconds=int(max(0, stamps[0][0]-start)))
-                item = cue(start+offset, stamp, 'video', label)
+                # The time QR can be readable at onset even when the date
+                # only decodes after the clock has ticked over (or at midnight).
+                if stamp and millis is None and stamps[0][0]-start>.08:
+                    early = next((fields['time'] for t,fields in flash.readings
+                                  if -.001<=t-start<.08 and 'time' in fields),None)
+                    if early and stamp>datetime.min and early == (stamp-timedelta(seconds=1)).time().isoformat():
+                        stamp -= timedelta(seconds=1)
+                if stamp:
+                    item = cue(start+offset, stamp, 'video', label)
+                else:
+                    item = flash.marker(start+duration,offset,observations)
+                    item['video_dots'] = True
                 item['duration'] = duration
                 if countdown and countdown.precedes(start):
                     item['countdown_start'] = round(max(0., countdown.transition+offset), 6)
@@ -668,7 +915,12 @@ def take_bounds(item, following, edge):
     # A display can lag the audio. Exclude the whole marker across both
     # streams when trimming to its end, and never cross the next onset.
     visual = item.get('video_start', item['start'])
-    cut = max(item['start'], visual)+item.get('duration',3) if edge == 'end' else min(item['start'], visual)
+    duration = item.get('duration',3)
+    cut = min(item['start'], visual)
+    if edge == 'end':
+        cut = item.get('video_end',visual+duration)
+        if item.get('method') != 'video':
+            cut = max(cut,item['start']+duration)
     stop = None
     if following:
         stop = min(following.get(k, following['start'])
@@ -697,12 +949,15 @@ def process_segments(path: Path, edge: str, embed: bool, split: bool):
     emitted = False
     for i, item in enumerate(cues):
         cut = round(item['start'] + (item.get('duration',3) if edge == 'end' else 0), 6)
+        if edge == 'end' and item['method']=='video':
+            cut = item.get('video_end',cut)
         stop = None
         if split:
             cut, stop = take_bounds(item, cues[i+1] if i+1 < len(cues) else None, edge)
         if cut >= (stop if stop is not None else duration):
             continue
         metadata = {'version':1, 'duration':3, **item, 'cut':cut, 'edge':edge}
+        metadata['label'] = item.get('label') or '?'
         if split:
             metadata['take'] = i+1
             if stop is not None:
