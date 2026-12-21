@@ -179,7 +179,7 @@ def check_legacy_tablet(browser, url):
         page.wait_for_selector('#timeQR svg')
         assert page.locator('#dots i').count()==8
         colors = page.locator('#dots i').evaluate_all('dots=>dots.map(d=>getComputedStyle(d).backgroundColor)')
-        assert colors.count('rgb(45, 101, 188)')==4, colors
+        assert colors.count('rgb(9, 43, 104)')==4, colors
         assert colors.count('rgb(255, 218, 66)')==4, colors
         for selector in ['#dateQR svg','#timeQR svg','#dots i:first-child']:
             box = page.locator(selector).bounding_box()

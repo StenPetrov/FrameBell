@@ -36,8 +36,8 @@ strong{display:block;font:bold min(6vw,6vh,72px) Consolas,monospace;letter-spaci
 #wave i{width:3%;max-width:4px;background:currentColor;border-radius:8px}
 .playing #wave i{animation:pulse .34s infinite alternate}
 @keyframes pulse{to{transform:scaleY(.25)}}
-/* Precomputed in linear sRGB for older Safari: 50% blue and 75% gold. */
-#dots i{border-radius:50%;background:#2d65bc;aspect-ratio:1}
+/* Fixed colors for older Safari. Keep blue well below yellow in luminance. */
+#dots i{border-radius:50%;background:#092b68;aspect-ratio:1}
 #dots .on{background:var(--gold)}
 #dots{width:min(100%,105vh);margin:auto;display:flex;justify-content:space-between}
 #dots i{width:10%;display:block}

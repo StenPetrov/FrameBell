@@ -137,11 +137,53 @@ def audio_cues(source, offset, split):
         base += SCAN-max(REPEATS)-1
 
 
+def dark_blue_mask(hsv):
+    # Accept lower brightness only for saturated blue, away from the slate background.
+    return cv2.inRange(hsv,(96,100,50),(132,255,145))
+
+
+def sampled_dots(colors, min_contrast, min_level, min_green=0):
+    """Classify compact BGR patches, including blue and blown-out yellow pairs."""
+    b,g,r = np.moveaxis(colors,-1,0)
+    blue = (b>=50) & (b-r>=32) & (b-g>=12) & (g>=r-10)
+    contrast = r-b
+    good = (abs(contrast)>min_contrast) & (colors.max(axis=-1)>min_level) & (g>=min_green)
+    white = (colors.min(axis=-1)>205) & (abs(contrast)<24)
+    # A pale cyan row needs the separate exposure-compensated sampler.
+    # Only interpret white as yellow alongside strongly saturated blue.
+    clipped = white & ((blue & (b-r>=80)).sum(axis=-1,keepdims=True)>=2)
+    return good | (blue & (b<150)) | clipped, np.where(clipped,60,contrast)
+
+
+def clipped_row(hsv):
+    # Overexposed yellow can become white. Locate a complete row of white
+    # outlines and require blue centers, so white objects alone never qualify.
+    white = cv2.inRange(hsv,(0,0,200),(179,55,255))
+    rings = []
+    for c in cv2.findContours(white,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)[0]:
+        x,y,w,h = cv2.boundingRect(c)
+        if w<10 or not .72<w/h<1.35 or cv2.contourArea(c)<.56*w*h:
+            continue
+        cx,cy = x+w//2,y+h//2
+        hue,s,v = hsv[cy,cx]
+        if 92<=hue<=135 and s>=45 and v>=50:
+            rings.append((cx,cy,w,0))
+        elif white[cy,cx] or (15<=hue<=44 and v>=130):
+            rings.append((cx,cy,w,1))
+    rings.sort()
+    for x,y,w,_ in rings[:100]:
+        row = [(a,bit) for a,b,d,bit in rings if a>=x and abs(b-y)<.45*w and abs(w-d)<.25*w][:8]
+        if len(row)==8 and np.max(abs(np.diff([a for a,_ in row])/w-1.1))<.28:
+            value = sum(bit<<(7-i) for i,(_,bit) in enumerate(row))
+            if 0<value<255:
+                return value
+
+
 def read_bits(frame, countdown=None, sec=0, rows=None):
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     # Camera exposure and screen refresh can desaturate individual dots.
     # Still require the complete row, white rings and animated bit pattern.
-    mask = cv2.inRange(hsv, (95, 48, 105), (130, 255, 255)) | cv2.inRange(
+    mask = dark_blue_mask(hsv) | cv2.inRange(hsv, (95, 48, 105), (130, 255, 255)) | cv2.inRange(
         hsv, (16, 48, 110), (41, 255, 255))
     circles, candidates = [], []
     for c in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
@@ -167,6 +209,8 @@ def read_bits(frame, countdown=None, sec=0, rows=None):
             return value
         if countdown is not None and value == 0x5A:
             countdown.observe(hsv, sec, x, y, w)
+    if circles:
+        return clipped_row(hsv)
     return None
 
 
@@ -276,8 +320,7 @@ def oriented_row(frame, panels):
                 if not len(points):
                     continue
                 colors = frame[points[:,:,1],points[:,:,0]].astype(float)
-                contrast = colors[:,:,2]-colors[:,:,0]
-                good = (abs(contrast)>30)&(colors.max(axis=2)>125)&(colors[:,:,1]>55)
+                good,contrast = sampled_dots(colors,30,125,55)
                 if good.sum(axis=1).max()<7:
                     continue
                 best = (good*np.minimum(abs(contrast),100)).sum(axis=1).argmax()
@@ -285,7 +328,7 @@ def oriented_row(frame, panels):
                     colors = np.array([frame[y-1:y+2,x-1:x+2].mean((0,1)) for x,y in points[best]])
                 else:
                     colors = colors[best]
-                contrast = colors[:,2]-colors[:,0]
+                _,contrast = sampled_dots(colors,22,100)
                 if np.count_nonzero(abs(contrast)>22)>=7:
                     return int(np.packbits(contrast>0)[0]), (c,d) if sign==1 else (d,c)
     return None, ()
@@ -326,8 +369,8 @@ def compact_slate(frame):
                 if xs.min()<2 or ys.min()<2 or xs.max()+2>=gray.shape[1] or ys.max()+2>=gray.shape[0]:
                     continue
                 colors = np.array([frame[j-2:j+3,i-2:i+3].mean((0,1)) for i,j in zip(xs,ys)])
-                contrast = colors[:,2]-colors[:,0]
-                if np.count_nonzero((abs(contrast)>30) & (colors.max(axis=1)>140) & (colors[:,1]>65)) >= 7:
+                good,contrast = sampled_dots(colors,30,140,65)
+                if np.count_nonzero(good) >= 7:
                     return int(np.packbits(contrast>0)[0]), (bottom,top)
                 continue
             if not (abs(a-x)<.2*w and 1.05*h<y-b<1.45*h and .75<u/w<1.2 and .8<v/h<1.2):
@@ -340,8 +383,8 @@ def compact_slate(frame):
             if xs.min()<1 or ys.min()<1 or xs.max()+1>=gray.shape[1] or ys.max()+1>=gray.shape[0]:
                 continue
             colors = np.array([frame[j-1:j+2,i-1:i+2].mean((0,1)) for i,j in zip(xs,ys)])
-            contrast = colors[:,2]-colors[:,0]
-            if np.count_nonzero((abs(contrast)>25) & (colors.max(axis=1)>130)) >= 7:
+            good,contrast = sampled_dots(colors,25,130)
+            if np.count_nonzero(good) >= 7:
                 return int(np.packbits(contrast>0)[0]), (top,bottom)
             value = bright_row(frame,a,b,u,v)
             if value is not None:
@@ -538,7 +581,7 @@ def slate_pattern(image, mask):
         if cv2.meanStdDev(gray,mask=inside)[1][0,0]>22:
             panels.append(size)
     hsv = cv2.cvtColor(image,cv2.COLOR_BGR2HSV)
-    blue = cv2.inRange(hsv,(88,55,95),(135,255,255))
+    blue = dark_blue_mask(hsv) | cv2.inRange(hsv,(88,55,95),(135,255,255))
     yellow = cv2.inRange(hsv,(12,50,115),(44,255,255))
     colors = [cv2.countNonZero(cv2.bitwise_and(mask,m))/area for m in (blue,yellow)]
     # A smaller label code may be the only surviving companion panel.

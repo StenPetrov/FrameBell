@@ -115,6 +115,9 @@ class Tests(unittest.TestCase):
             with self.subTest(extra_border=border):
                 self.check_compact_portrait(border)
 
+    def test_dark_blue_portrait(self):
+        self.check_compact_portrait(0,blue=(104,43,9))
+
     def test_compact_landscape(self):
         path = self.root/'landscape.avi'
         video = cv2.VideoWriter(str(path),cv2.VideoWriter_fourcc(*'MJPG'),25,(360,240))
@@ -145,6 +148,11 @@ class Tests(unittest.TestCase):
         self.check_compact_portrait(2, washed=True)
 
     def test_noisy_rotated_slate_without_flash_or_readable_metadata(self):
+        for blue in ((235,125,65),(104,43,9)):
+            with self.subTest(blue=blue):
+                self.check_rotated_slate(blue)
+
+    def check_rotated_slate(self, blue):
         path = self.root/'rotated.avi'
         writer = cv2.VideoWriter(str(path),cv2.VideoWriter_fourcc(*'MJPG'),25,(320,240))
         rng = np.random.default_rng(1)
@@ -158,7 +166,7 @@ class Tests(unittest.TestCase):
             frame = base.copy()
             value = i*256//25%256 if 0<=i<75 else 0x5A
             for j in range(8):
-                color = (60,215,245) if value & (128>>j) else (235,125,65)
+                color = (60,215,245) if value & (128>>j) else blue
                 cv2.ellipse(frame,(65+13*j,108),(5,8),0,0,360,color,-1)
             frame = cv2.warpAffine(frame,transform,(320,240))
             writer.write(cv2.add(frame,rng.normal(0,10,frame.shape).astype(np.int16),dtype=cv2.CV_8U))
@@ -198,7 +206,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(found,[4.] if mode=='partial' else [])
         video.release()
 
-    def check_compact_portrait(self, border, washed=False):
+    def check_compact_portrait(self, border, washed=False, blue=(255,135,50)):
         path = self.root/'compact.avi'
         video = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'MJPG'), 25, (320, 240))
         base = np.zeros((240,320,3), np.uint8)
@@ -210,7 +218,7 @@ class Tests(unittest.TestCase):
             frame = base.copy()
             bits = int(i*256/25)%256 if 0<=i<75 else 0x5A
             for j in range(8):
-                color = (95,220,225) if bits & (128>>j) else (255,135,50)
+                color = (95,220,225) if bits & (128>>j) else blue
                 if washed:
                     color = (255,255,255) if bits & (128>>j) else (255,245,185)
                 center = (117+14*j,198) if washed else (111+14*j,191)
@@ -264,6 +272,18 @@ class Tests(unittest.TestCase):
     def test_ignore_unrelated_flash(self):
         for mode in ('outside','white'):
             self.assertEqual(media.video_cues(self.flash_clip(mode),0,True),[])
+
+    def test_dark_blue_exposure(self):
+        for gain in (.65,1,2,4):
+            frame = np.full((100,720,3),(18,15,13),np.uint8)
+            for i in range(8):
+                center = (45+90*i,50)
+                color = (66,218,255) if 0xB2 & (128>>i) else (104,43,9)
+                cv2.circle(frame,center,40,(255,255,255),3)
+                cv2.circle(frame,center,35,color,-1)
+            frame = cv2.convertScaleAbs(frame,alpha=gain)
+            _,jpeg = cv2.imencode('.jpg',frame,[cv2.IMWRITE_JPEG_QUALITY,60])
+            self.assertEqual(media.read_bits(cv2.imdecode(jpeg,1)),0xB2,gain)
 
     def test_washed_out_dots(self):
         frame = np.zeros((90, 720, 3), np.uint8)
