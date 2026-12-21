@@ -1,5 +1,5 @@
 *{box-sizing:border-box}
-:root{color-scheme:dark;--gold:#ffda42;--blue:#418bff;--line:#30333a;--muted:#a2a7b1;--page-bg:#0d0f12;font:16px Arial,sans-serif;color:#f6f6f6;background:var(--page-bg)}
+:root{color-scheme:dark;--gold:#ffda42;--line:#30333a;--muted:#a2a7b1;--page-bg:#0d0f12;font:16px Arial,sans-serif;color:#f6f6f6;background:var(--page-bg)}
 body{margin:0}button,a,input,label{font:inherit;color:inherit;cursor:pointer}a{text-decoration:none}
 svg{width:20px;height:20px;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;fill:none}
 header,.brand,nav,nav a,.tools,.bar,.duration,#status,.primary,#wave,.drop{display:flex;align-items:center}
@@ -36,7 +36,8 @@ strong{display:block;font:bold min(6vw,6vh,72px) Consolas,monospace;letter-spaci
 #wave i{width:3%;max-width:4px;background:currentColor;border-radius:8px}
 .playing #wave i{animation:pulse .34s infinite alternate}
 @keyframes pulse{to{transform:scaleY(.25)}}
-#dots i{border-radius:50%;background:#2d64bc;background:color-mix(in srgb-linear,var(--blue) 50%,black);aspect-ratio:1}
+/* Precomputed in linear sRGB for older Safari: 50% blue and 75% gold. */
+#dots i{border-radius:50%;background:#2d65bc;aspect-ratio:1}
 #dots .on{background:var(--gold)}
 #dots{width:min(100%,105vh);margin:auto;display:flex;justify-content:space-between}
 #dots i{width:10%;display:block}
@@ -49,7 +50,7 @@ strong{display:block;font:bold min(6vw,6vh,72px) Consolas,monospace;letter-spaci
 .controls{display:flex;align-items:stretch;justify-content:center;gap:12px;margin-top:2vh}
 #clap{margin:0;width:min(45%,340px);touch-action:manipulation;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 #trigger{position:fixed;top:0;right:0;bottom:0;left:0;z-index:10;width:100%;height:100%;background:transparent;touch-action:manipulation}
-:root.armed{background:#e1bf39;background:color-mix(in srgb-linear,var(--gold) 75%,black);color:#141414}
+:root.armed{background:#e1c039;color:#141414}
 .armed #slate .board{background:transparent;border-color:transparent;box-shadow:none}
 .armed .bar,.armed #iso,.armed .hint,.armed .tools button,.armed .brand svg,.armed .codes small,.armed #wave{color:#141414}
 .armed #status:before{background:#141414}

@@ -171,12 +171,16 @@ def check_legacy_tablet(browser, url):
     css = css.replace('@supports not (aspect-ratio:1/1)','@media all')
     css = css.replace('@supports not (height:1svh)','@media all')
     css = css.replace('aspect-ratio:1','ignored:1').replace('svh','invalidunit')
+    css = css.replace('color-mix(', 'unsupported-color(')
     page.locator('link[rel="stylesheet"]').evaluate('el=>el.remove()')
     page.add_style_tag(content=css)
     for width,height in [(768,940),(1024,680)]:
         page.set_viewport_size(dict(width=width,height=height))
         page.wait_for_selector('#timeQR svg')
         assert page.locator('#dots i').count()==8
+        colors = page.locator('#dots i').evaluate_all('dots=>dots.map(d=>getComputedStyle(d).backgroundColor)')
+        assert colors.count('rgb(45, 101, 188)')==4, colors
+        assert colors.count('rgb(255, 218, 66)')==4, colors
         for selector in ['#dateQR svg','#timeQR svg','#dots i:first-child']:
             box = page.locator(selector).bounding_box()
             assert box and box['height']>35 and abs(box['height']-box['width'])<1, box
@@ -189,10 +193,16 @@ def check_legacy_tablet(browser, url):
     page.tap('#account')
     page.wait_for_selector('#login.fallback[open]')
     page.tap('#login .close')
+    page.tap('nav a[href="#settings"]')
+    page.select_option('#behavior','preload')
     page.tap('nav a[href="#slate"]')
     page.fill('#label','IPAD-1')
     page.tap('#clap')
+    page.wait_for_selector('html.armed')
+    assert page.evaluate('getComputedStyle(document.documentElement).backgroundColor')=='rgb(225, 192, 57)'
+    page.touchscreen.tap(20,20)
     page.wait_for_selector('.playing')
+    assert page.evaluate('getComputedStyle(document.documentElement).backgroundColor')=='rgb(13, 15, 18)'
     page.wait_for_selector('.busy',state='detached')
     assert page.input_value('#label')=='IPAD-2'
     assert not errors, errors
